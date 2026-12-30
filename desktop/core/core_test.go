@@ -436,9 +436,10 @@ func TestReasons(t *testing.T) {
 		t.Error("cancelled files left behind", l)
 	}
 	// The file changes on the way.
+	var cut sync.Once
 	b.onNews(func(x Transfer) {
-		if x.State == "active" && x.Done > 5<<20 && x.Done < 50<<20 {
-			os.Truncate(big, 6<<20)
+		if x.State == "active" && x.Done > 5<<20 {
+			cut.Do(func() { os.Truncate(big, 6<<20) })
 		}
 	})
 	send()

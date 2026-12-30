@@ -48,4 +48,5 @@ tap "Settings"; sleep 4; shot 12settings
 adb shell input keyevent BACK; adb shell cmd uimode night yes; sleep 6; shot 13dark
 adb logcat -d | grep -iE "wifihole|AndroidRuntime|FATAL" | tail -80 > out/logcat.txt
 grep -q "FATAL EXCEPTION" out/logcat.txt; [ $? != 0 ]; check $? "no crashes"
+for l in out/pair.log out/d.log out/e.log out/e2.log out/e3.log; do echo "== $l"; tail -5 $l | cut -c1-400; done
 exit $F
