@@ -175,6 +175,10 @@ func (e *Engine) PairPick(id string) {
 	e.mu.Unlock()
 	go func() {
 		raw, err := dial(to.addr, to.Port)
+		if err != nil { // it may have only just joined the Wi-Fi
+			time.Sleep(time.Second)
+			raw, err = dial(to.addr, to.Port)
+		}
 		if err == nil {
 			_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
 			err = knock(raw, gatePair, "")

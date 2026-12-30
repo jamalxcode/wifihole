@@ -612,13 +612,19 @@ public final class Engine {
     private Socket dial(String addr, int port) throws IOException {
         InetAddress to = InetAddress.getByName(addr);
         if (!onLan(to, nets())) throw new IOException("not on this network");
-        Socket s = new Socket();
-        try {
-            if (binder != null) binder.bind(s);
-            s.connect(new InetSocketAddress(to, port), 6000);
-            s.setSoTimeout(10_000);
-            return s;
-        } catch (IOException e) { close(s); throw e; }
+        // A phone that has just joined the Wi-Fi may not be able to use it yet, so try more than
+        // once, and also without tying the connection to the Wi-Fi. The address was checked above.
+        IOException why = null;
+        for (int i = 0; i < 4; i++) {
+            Socket s = new Socket();
+            try {
+                if (binder != null && i % 2 == 0) binder.bind(s);
+                s.connect(new InetSocketAddress(to, port), 2500);
+                s.setSoTimeout(10_000);
+                return s;
+            } catch (IOException e) { close(s); why = e; nap(300); }
+        }
+        throw why;
     }
 
     /** Answers the question every listener asks before it shows anything about itself. */

@@ -172,6 +172,7 @@ public final class MainActivity extends Activity implements App.Screen {
         worm.setImageResource(R.mipmap.icon);
         first.addView(worm, lp(px(120), px(120), 0));
         TextView t1 = text("Pair your first device", 22, R.color.ink, true);
+        t1.setGravity(Gravity.CENTER);
         t1.setPadding(0, px(18), 0, px(6));
         first.addView(t1);
         TextView t2 = text("Open Wifihole on your computer or other phone, on this same Wi-Fi. You only do this once.", 16, R.color.soft, false);
