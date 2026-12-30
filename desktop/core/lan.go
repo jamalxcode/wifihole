@@ -63,7 +63,7 @@ func onLAN(ip net.IP, nets []*net.IPNet) bool {
 		return false
 	}
 	for _, n := range nets {
-		if n.Contains(ip) {
+		if n.Contains(ip) && !ip.Equal(broadcastOf(n)) {
 			return true
 		}
 	}

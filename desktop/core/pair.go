@@ -45,6 +45,7 @@ type pairing struct {
 type pairPeer struct {
 	pairBeacon
 	addr string
+	udp  int
 	seen time.Time
 }
 
@@ -79,6 +80,10 @@ func (e *Engine) PairStart() {
 					drop = true
 				}
 			}
+			var direct []*net.UDPAddr // they may never hear a broadcast
+			for _, f := range p.found {
+				direct = append(direct, &net.UDPAddr{IP: net.ParseIP(f.addr), Port: f.udp})
+			}
 			busy := p.sess != nil
 			e.mu.Unlock()
 			if !on {
@@ -91,7 +96,11 @@ func (e *Engine) PairStart() {
 			if drop {
 				e.pairShow(p, nil)
 			}
-			_, _ = e.spread(e.pairPacket(p, "look"), i%5 == 0)
+			look := e.pairPacket(p, "look")
+			for _, a := range direct {
+				_, _ = e.udp.WriteToUDP(look, a)
+			}
+			_, _ = e.spread(look, i%5 == 0)
 			time.Sleep(2 * time.Second)
 		}
 	}()
@@ -151,7 +160,7 @@ func (e *Engine) hearPair(b pairBeacon, from *net.UDPAddr) {
 	}
 	b.Name, b.OS = shortName(b.Name), osLabel(b.OS)
 	isNew := p.found[b.ID] == nil
-	p.found[b.ID] = &pairPeer{b, from.IP.String(), time.Now()}
+	p.found[b.ID] = &pairPeer{b, from.IP.String(), from.Port, time.Now()}
 	e.mu.Unlock()
 	if isNew {
 		e.pairShow(p, nil)

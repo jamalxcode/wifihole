@@ -17,7 +17,7 @@ import (
 
 func TestOnlyThisNetwork(t *testing.T) {
 	nets := []*net.IPNet{{IP: net.IPv4(192, 168, 1, 20).To4(), Mask: net.CIDRMask(24, 32)}}
-	for ip, want := range map[string]bool{"192.168.1.7": true, "192.168.2.7": false, "10.0.0.1": false, "8.8.8.8": false, "::1": false, "100.101.1.1": false} {
+	for ip, want := range map[string]bool{"192.168.1.7": true, "192.168.2.7": false, "10.0.0.1": false, "8.8.8.8": false, "::1": false, "100.101.1.1": false, "192.168.1.255": false} {
 		if onLAN(net.ParseIP(ip), nets) != want {
 			t.Errorf("%s: want %v", ip, want)
 		}
@@ -490,4 +490,23 @@ func TestCircleMerge(t *testing.T) {
 		t.Error(err)
 	}
 	_ = io.EOF
+}
+
+// While pairing, a device found once must stay on the list even if broadcasts don't get through.
+func TestPairListIsSteady(t *testing.T) {
+	a, b := boot(t, t.TempDir(), "A", 48981, 48982), boot(t, t.TempDir(), "B", 48982, 48981)
+	a.PairStart()
+	b.PairStart()
+	until(t, "found", func() bool { return len(a.pairState().Found) == 1 && len(b.pairState().Found) == 1 })
+	for _, x := range []*box{a, b} {
+		x.Engine.mu.Lock()
+		x.testTargets = nil
+		x.Engine.mu.Unlock()
+	}
+	for i := 0; i < 30; i++ {
+		time.Sleep(500 * time.Millisecond)
+		if len(a.pairState().Found) != 1 || len(b.pairState().Found) != 1 {
+			t.Fatal("disappeared")
+		}
+	}
 }

@@ -416,7 +416,7 @@ public final class Engine {
         if (!(a instanceof Inet4Address)) return false;
         for (InterfaceAddress n : nets) {
             int mask = -1 << (32 - n.getNetworkPrefixLength());
-            if ((toInt(a) & mask) == (toInt(n.getAddress()) & mask)) return true;
+            if ((toInt(a) & mask) == (toInt(n.getAddress()) & mask) && (toInt(a) | mask) != -1) return true; // not the broadcast address
         }
         return false;
     }
@@ -1108,7 +1108,7 @@ public final class Engine {
         Talk talk;
     }
 
-    private static final class Found { String name, os, addr; int port; long seen; }
+    private static final class Found { String name, os, addr; int port, udp; long seen; }
 
     private static final class Talk {
         String peer;
@@ -1127,16 +1127,22 @@ public final class Engine {
             long end = now() + PAIR_LIMIT;
             for (int i = 0; ; i++) {
                 boolean on, drop, talking;
+                List<Found> direct;
                 synchronized (this) {
                     on = pairing == p;
                     drop = p.found.values().removeIf(f -> now() - f.seen > 9000);
                     talking = p.talk != null;
+                    direct = new ArrayList<>(p.found.values());
                 }
                 if (!on) return;
                 if (now() > end && !talking) { pairStop(); return; }
                 if (drop) pairShow(p, null);
                 Run r = run;
-                if (r != null) spread(r, pairPacket(r, p, "look"), i % 5 == 0);
+                if (r != null) {
+                    byte[] look = pairPacket(r, p, "look");
+                    for (Found f : direct) try { tell(r, look, InetAddress.getByName(f.addr), f.udp); } catch (IOException e) { /* expires soon */ }
+                    spread(r, look, i % 5 == 0);
+                }
                 nap(2000);
             }
         });
@@ -1185,6 +1191,7 @@ public final class Engine {
             f.os = Names.os(Json.str(m, "os"));
             f.addr = from.getAddress().getHostAddress();
             f.port = port;
+            f.udp = from.getPort();
             f.seen = now();
             isNew = p.found.put(pid, f) == null;
         }
