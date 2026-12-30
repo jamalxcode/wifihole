@@ -24,6 +24,8 @@ import java.security.cert.X509Certificate;
 import java.security.spec.ECGenParameterSpec;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Base64;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
@@ -36,8 +38,9 @@ public final class Identity {
     public final String fingerprint;
     private final SSLContext tls;
 
-    public Identity(File dir) throws Exception {
+    public Identity(File dir, boolean startOver) throws Exception {
         File f = new File(dir, "identity.txt");
+        if (startOver) Files.deleteIfExists(f.toPath());
         byte[] cert = null, key = null;
         if (f.exists()) {
             try {
@@ -135,6 +138,14 @@ public final class Identity {
             MessageDigest d = MessageDigest.getInstance("SHA-256");
             for (byte[] p : parts) d.update(p);
             return d.digest();
+        } catch (Exception e) { throw new IllegalStateException(e); }
+    }
+
+    static byte[] hmac(String key, String text) {
+        try {
+            Mac m = Mac.getInstance("HmacSHA256");
+            m.init(new SecretKeySpec(unhex(key), "HmacSHA256"));
+            return m.doFinal(text.getBytes(StandardCharsets.US_ASCII));
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
 

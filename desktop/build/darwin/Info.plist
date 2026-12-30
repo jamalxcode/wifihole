@@ -21,29 +21,47 @@
         <string>11.0</string>
         <key>NSLocalNetworkUsageDescription</key>
         <string>Wifihole finds your other devices on this Wi-Fi and sends files straight to them. It never uses the internet.</string>
+        <key>NSServices</key>
+        <array>
+            <dict>
+                <key>NSMessage</key>
+                <string>sendFiles</string>
+                <key>NSPortName</key>
+                <string>Wifihole</string>
+                <key>NSMenuItem</key>
+                <dict>
+                    <key>default</key>
+                    <string>Send with Wifihole</string>
+                </dict>
+                <key>NSSendFileTypes</key>
+                <array>
+                    <string>public.item</string>
+                </array>
+                <key>NSRequiredContext</key>
+                <dict/>
+            </dict>
+        </array>
+        <key>CFBundleDocumentTypes</key>
+        <array>
+            <dict>
+                <key>CFBundleTypeName</key>
+                <string>Any file or folder</string>
+                <key>CFBundleTypeRole</key>
+                <string>Viewer</string>
+                <key>LSHandlerRank</key>
+                <string>Alternate</string>
+                <key>LSItemContentTypes</key>
+                <array>
+                    <string>public.data</string>
+                    <string>public.folder</string>
+                </array>
+            </dict>
+        </array>
         <key>NSHighResolutionCapable</key>
         <string>true</string>
         <key>NSHumanReadableCopyright</key>
         <string>{{.Info.Copyright}}</string>
-        {{if .Info.FileAssociations}}
-        <key>CFBundleDocumentTypes</key>
-        <array>
-          {{range .Info.FileAssociations}}
-          <dict>
-            <key>CFBundleTypeExtensions</key>
-            <array>
-              <string>{{.Ext}}</string>
-            </array>
-            <key>CFBundleTypeName</key>
-            <string>{{.Name}}</string>
-            <key>CFBundleTypeRole</key>
-            <string>{{.Role}}</string>
-            <key>CFBundleTypeIconFile</key>
-            <string>{{.IconName}}</string>
-          </dict>
-          {{end}}
-        </array>
-        {{end}}
+        
         {{if .Info.Protocols}}
         <key>CFBundleURLTypes</key>
         <array>

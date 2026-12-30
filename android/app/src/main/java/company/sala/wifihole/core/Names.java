@@ -54,6 +54,8 @@ public final class Names {
         return s.codePointCount(0, s.length()) > 40 ? s.substring(0, s.offsetByCodePoints(0, 40)) : s;
     }
 
+    static String os(String s) { return s.equals("mac") || s.equals("windows") || s.equals("android") || s.equals("linux") ? s : "other"; }
+
     public static String size(long n) {
         if (n < 1000) return n + " B";
         String[] u = {"kB", "MB", "GB", "TB"};

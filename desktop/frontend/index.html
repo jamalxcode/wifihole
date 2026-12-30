@@ -9,29 +9,31 @@
 </head>
 <body>
 <header>
-  <div class="me">
-    <b id="name" dir="auto"></b>
-    <span id="seen"></span>
-  </div>
-  <button id="again" class="quiet">Search again</button>
+  <div class="me"><b id="name" dir="auto"></b><span id="seen"></span></div>
+  <button id="add" class="quiet">Pair a device</button>
   <button id="settings" class="quiet">Settings</button>
 </header>
 <p id="notice" role="status" hidden></p>
 <main id="space">
   <canvas id="well" aria-hidden="true"></canvas>
   <div id="ring"></div>
+  <div id="first" hidden>
+    <img src="icon.png" width="132" height="132" alt="">
+    <h2>Pair your first device</h2>
+    <p>Open Wifihole on your phone or other computer, on this same Wi-Fi. You only do this once.</p>
+    <button class="main" id="firstPair">Pair a device</button>
+  </div>
   <div id="hint"></div>
 </main>
 <div id="staged" hidden><span></span><button class="quiet" id="unstage">Clear</button></div>
 <section id="log" aria-label="Transfers"></section>
 
-<dialog id="ask" aria-labelledby="askWho">
-  <h2 id="askWho" dir="auto" tabindex="-1"></h2>
-  <p id="askWhat"></p>
-  <ul id="askList"></ul>
-  <div class="code"><strong id="askCode"></strong><span>The sender's screen should show this same number.</span></div>
-  <label class="check"><input type="checkbox" id="askAlways"> <span>Always accept from this device</span></label>
-  <div class="row"><button id="no">Decline</button><button id="yes" class="main">Accept</button></div>
+<dialog id="pairing" aria-labelledby="pairTitle">
+  <h2 id="pairTitle" tabindex="-1"></h2>
+  <p id="pairText"></p>
+  <ul id="pairFound"></ul>
+  <strong id="pairCode" hidden></strong>
+  <div class="row" id="pairRow"></div>
 </dialog>
 
 <dialog id="pick" aria-labelledby="pickWho">
@@ -42,11 +44,20 @@
 
 <dialog id="prefs" aria-labelledby="prefsTitle">
   <h2 id="prefsTitle">Settings</h2>
-  <label class="field"><span>Name other devices see</span><input id="prefName" maxlength="40" dir="auto" autocomplete="off" spellcheck="false"></label>
-  <label class="check"><input type="checkbox" id="prefVisible"> <span>Visible to devices on this Wi-Fi<small>When off, nobody can find this computer or send to it.</small></span></label>
+  <label class="field"><span>Name of this computer</span><input id="prefName" maxlength="40" dir="auto" autocomplete="off" spellcheck="false"></label>
   <div class="field"><span>Received files go to</span><div class="folder"><output id="prefFolder" dir="auto"></output><button id="prefChange">Change</button></div></div>
-  <div class="field" id="trustBox"><span>Always accepted without asking</span><ul id="trust"></ul></div>
+  <label class="check"><input type="checkbox" id="prefLogin"> <span>Open when I log in<small>It starts minimised, ready to receive.</small></span></label>
+  <label class="check" id="menuBox"><input type="checkbox" id="prefMenu"> <span>Show &ldquo;Send with Wifihole&rdquo; when I right-click a file</span></label>
+  <p id="menuMac" hidden>In Finder, right-click a file and choose Send with Wifihole. It may be under Services.</p>
+  <p id="prefError" class="bad" hidden></p>
+  <div class="field" id="mineBox"><span>My devices</span><ul id="mine"></ul></div>
   <div class="row"><button class="main close">Done</button></div>
+</dialog>
+
+<dialog id="sure" aria-labelledby="sureTitle">
+  <h2 id="sureTitle" dir="auto"></h2>
+  <p id="sureText"></p>
+  <div class="row"><button class="close">Keep</button><button class="danger" id="sureYes"></button></div>
 </dialog>
 <script src="app.js"></script>
 </body>

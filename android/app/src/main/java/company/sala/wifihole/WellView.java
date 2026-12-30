@@ -24,12 +24,12 @@ final class WellView extends ViewGroup {
     private static final double TAU = Math.PI * 2;
     private final float dp = getResources().getDisplayMetrics().density;
     private final Paint thin = new Paint(Paint.ANTI_ALIAS_FLAG), hot = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final List<Engine.Peer> peers = new ArrayList<>();
+    private final List<Engine.Device> peers = new ArrayList<>();
     private List<Engine.Transfer> busy = new ArrayList<>();
-    private final Consumer<Engine.Peer> tap;
+    private final Consumer<Engine.Device> tap;
     private final float[] pt = new float[2];
 
-    WellView(Context c, Consumer<Engine.Peer> tap) {
+    WellView(Context c, Consumer<Engine.Device> tap) {
         super(c);
         this.tap = tap;
         setWillNotDraw(false);
@@ -40,11 +40,11 @@ final class WellView extends ViewGroup {
         setMinimumHeight((int) (240 * dp));
     }
 
-    void setPeers(List<Engine.Peer> l) {
+    void setDevices(List<Engine.Device> l) {
         peers.clear();
         peers.addAll(l);
         removeAllViews();
-        for (Engine.Peer p : l) {
+        for (Engine.Device p : l) {
             Node n = new Node(getContext(), p);
             n.setOnClickListener(v -> tap.accept(p));
             addView(n);
@@ -54,7 +54,7 @@ final class WellView extends ViewGroup {
 
     void setJobs(Collection<Engine.Transfer> all) {
         List<Engine.Transfer> b = new ArrayList<>();
-        for (Engine.Transfer t : all) if (t.state.equals("active") || t.state.equals("waiting")) b.add(t);
+        for (Engine.Transfer t : all) if (t.state.equals("active") || t.state.equals("paused")) b.add(t);
         busy = b;
         rings();
         invalidate();
@@ -64,7 +64,7 @@ final class WellView extends ViewGroup {
         for (int i = 0; i < getChildCount(); i++) {
             Node n = (Node) getChildAt(i);
             float f = 0;
-            for (Engine.Transfer t : busy) if (t.state.equals("active") && t.peerID.equals(n.p.id)) f = t.total == 0 ? 1 : (float) t.done / t.total;
+            for (Engine.Transfer t : busy) if (t.peerID.equals(n.p.id)) f = t.total == 0 ? 1 : (float) t.done / t.total;
             n.setPart(f);
         }
     }
@@ -111,7 +111,7 @@ final class WellView extends ViewGroup {
     }
 
     @Override protected void onDraw(Canvas c) {
-        if (peers.size() > 6) return;
+        if (peers.size() > 6 || peers.isEmpty()) return;
         int ink = getContext().getColor(R.color.well) & 0xFFFFFF;
         for (int j = 0; j < 11; j++) {
             thin.setColor((j == 10 ? 0x90000000 : 0x4D000000) | ink);
@@ -142,15 +142,16 @@ final class WellView extends ViewGroup {
     }
 
     private final class Node extends View {
-        final Engine.Peer p;
+        final Engine.Device p;
         private float part;
         private final Paint q = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final StaticLayout label;
 
-        Node(Context c, Engine.Peer p) {
+        Node(Context c, Engine.Device p) {
             super(c);
             this.p = p;
-            setContentDescription("Send to " + p.name);
+            setContentDescription(p.online ? "Send to " + p.name : p.name + ", not on this Wi-Fi");
+            setAlpha(p.online ? 1 : .5f);
             setFocusable(true);
             setBackground(null);
             TextPaint t = new TextPaint(Paint.ANTI_ALIAS_FLAG);

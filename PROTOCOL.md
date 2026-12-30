@@ -1,24 +1,25 @@
-# How Wifihole talks
+# How Wifihole talks (version 2)
 
 Everything stays on the local network. There is no server, and neither engine contains an internet address.
 
-**Identity.** On first run each device makes its own P-256 key and a certificate whose only text is "wifihole". The certificate's SHA-256 is the device's fingerprint.
+**Identity.** Each device makes its own P-256 key and a certificate whose only text is "wifihole". The certificate's SHA-256 is the device's fingerprint. Only paired devices ever see it.
 
-**Finding devices.** UDP port 47810, small JSON packets: `{app, v, type, name, os, port, fp}`.
-`hello` is broadcast every 4 seconds while visible, and answered directly with `here`. Devices already found also get it directly. `bye` is sent when leaving. On start and on "Search again" every address of a small network (/22 or smaller) also gets a `hello`, for routers that drop broadcasts.
+**My devices.** Paired devices share one random 256-bit key and a list of members. Having the key is what makes a device yours. It is handed over once, when pairing, and new members are passed on whenever two devices talk. Removing a device makes a new key for the rest and bans the old fingerprint. Devices that were off at the time learn this from the others later; until then they still accept the removed one.
 
-**Same network only.** Before a connection is made or accepted, the other address must be inside a subnet of one of this device's own Wi-Fi or cable adapters. VPNs and mobile data are never counted.
+**Finding devices.** UDP port 47810, every 4 seconds, by broadcast and directly to devices already found. The packet is AES-256-GCM encrypted with a key derived from the shared one, always padded to the same size, with a fresh nonce. To anyone else it is noise that never repeats. A device with nothing paired sends nothing. Announcements older than 10 minutes get no answer, so a recording can't be used to find a device.
 
-**Transfer.** TCP, TLS 1.3 only, certificates required on both sides. The sender checks that the receiver's fingerprint is the one it picked. Frames are a 4-byte big-endian length and JSON:
+**Same network only.** Before a connection is made or accepted, the other address must be inside a subnet of one of this device's own Wi-Fi or cable adapters. VPNs and mobile data never count.
 
-1. sender: `{v, name, os, commit, files:[{name,size}]}` where `commit` = SHA-256 of the sender's random 32 bytes
-2. receiver: `{nonce}` or `{reason}`
-3. sender: `{nonce}`, which must match `commit`
-4. both show the 4-digit number: SHA-256(`wifihole-v1|senderFp|receiverFp|` + sender nonce + receiver nonce), first 4 bytes, mod 10000
-5. receiver, after the person answers: `{accept:true}` or `{reason}`
-6. sender: `{go:true}`, then the files' bytes back to back
-7. receiver: `{done:true}`
+**Connecting.** TCP. The listener sends 16 random bytes. The caller must answer with an HMAC of them under the shared key, or the connection closes before anything is shown. Then TLS 1.3 with certificates on both sides. The caller checks the fingerprint it expects. Each side proves it has the key, with an HMAC over both fingerprints, and they swap member lists.
 
-The number detects a device in the middle: because of the commitment it gets one blind guess in 10,000, not a search.
+**Sending.** Frames are a 4-byte big-endian length and JSON.
 
-Either side cancels by closing the connection. Partial files are deleted.
+1. sender: `{files:[{name,size,time}], again}`
+2. receiver: `{file, offset, tail}`, where to continue, with a SHA-256 of the last megabyte it has; or `{reason, need}`
+3. sender: `{go, file, offset}`, with offset 0 if the tail doesn't match
+4. the data in pieces of up to 256 KB, each with its length in front. A length of 0 means a `{reason}` frame follows
+5. receiver: `{done}`, or `{reason}` at any time: cancelled, space, storage
+
+If the connection breaks without a reason, the sender waits up to 10 minutes for the device to return and carries on. The receiver keeps an unfinished file for 3 days.
+
+**Pairing.** Only while the pairing screen is open, a device announces its name in the open with a one-time id. The two connect over TLS. The caller commits to a random value before seeing the other's, then both show a 6-digit number made from both values and both certificates. A device in the middle gets one blind guess in a million. When both people confirm, the key is handed over.

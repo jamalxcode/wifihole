@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,7 +23,7 @@ import (
 	"wifihole/core"
 )
 
-//go:embed frontend/index.html frontend/app.js frontend/style.css
+//go:embed frontend/index.html frontend/app.js frontend/style.css frontend/icon.png
 var files embed.FS
 
 type App struct {
@@ -30,9 +31,10 @@ type App struct {
 	eng   *core.Engine
 	fatal string
 
-	mu    sync.Mutex
-	last  map[string]core.Transfer
-	saved map[string][]string
+	mu     sync.Mutex
+	last   map[string]core.Transfer
+	staged []string // from the right-click menu, until a device is chosen
+	timer  *time.Timer
 }
 
 func main() {
@@ -40,37 +42,90 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	a := &App{last: map[string]core.Transfer{}, saved: map[string][]string{}}
+	a := &App{last: map[string]core.Transfer{}}
+	start := options.Normal
+	if slices.Contains(os.Args[1:], "--login") {
+		start = options.Minimised
+	}
+	a.take(sendArgs(os.Args[1:]))
 	err = wails.Run(&options.App{
-		Title:             "Wifihole",
+		Title:             title,
 		Width:             460,
 		Height:            700,
 		MinWidth:          380,
 		MinHeight:         560,
+		WindowStartState:  start,
 		HideWindowOnClose: goruntime.GOOS == "darwin",
 		AssetServer:       &assetserver.Options{Assets: assets},
 		DragAndDrop:       &options.DragAndDrop{EnableFileDrop: true},
 		SingleInstanceLock: &options.SingleInstanceLock{
-			UniqueId:               "company.sala.wifihole",
-			OnSecondInstanceLaunch: func(options.SecondInstanceData) { a.front() },
+			UniqueId: "company.sala.wifihole",
+			OnSecondInstanceLaunch: func(d options.SecondInstanceData) {
+				if !slices.Contains(d.Args, "--login") {
+					a.take(sendArgs(d.Args))
+					a.front()
+				}
+			},
 		},
 		OnStartup:  a.start,
 		OnShutdown: func(context.Context) { a.stop() },
-		Mac:        &mac.Options{About: &mac.AboutInfo{Title: "Wifihole", Message: "Sends files to devices on the same Wi-Fi."}},
-		Bind:       []interface{}{a},
+		Mac: &mac.Options{
+			About:      &mac.AboutInfo{Title: title, Message: "Sends files between your own devices on the same Wi-Fi."},
+			OnFileOpen: func(p string) { a.take([]string{p}); a.front() },
+		},
+		Bind: []interface{}{a},
 	})
 	if err != nil {
 		panic(err)
 	}
 }
 
+const title = "Wifihole"
+
+// sendArgs reads what the right-click menu passes: --send PATH...
+func sendArgs(args []string) []string {
+	if i := slices.Index(args, "--send"); i >= 0 {
+		return args[i+1:]
+	}
+	return nil
+}
+
+// take collects files from the right-click menu. Windows starts the app once per file, so
+// it waits a moment for the rest before showing them.
+func (a *App) take(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, p := range paths {
+		if filepath.IsAbs(p) && !slices.Contains(a.staged, p) {
+			a.staged = append(a.staged, p)
+		}
+	}
+	if a.timer != nil {
+		a.timer.Stop()
+	}
+	a.timer = time.AfterFunc(400*time.Millisecond, func() {
+		a.mu.Lock()
+		s, ctx := append([]string{}, a.staged...), a.ctx
+		a.mu.Unlock()
+		if ctx != nil {
+			runtime.EventsEmit(ctx, "staged", s)
+		}
+	})
+}
+
 func (a *App) start(ctx context.Context) {
+	a.mu.Lock()
 	a.ctx = ctx
+	a.mu.Unlock()
 	base, err := os.UserConfigDir()
 	if err == nil {
-		a.eng, err = core.New(filepath.Join(base, "Wifihole"), core.Events{
-			Peers:    func(p []core.Peer) { runtime.EventsEmit(ctx, "peers", p) },
+		a.eng, err = core.New(filepath.Join(base, title), core.Events{
+			Devices:  func(d []core.Device) { runtime.EventsEmit(ctx, "devices", d) },
 			Notice:   func(s string) { runtime.EventsEmit(ctx, "notice", s) },
+			Pair:     func(p core.PairState) { runtime.EventsEmit(ctx, "pair", p) },
 			Transfer: a.transfer,
 		})
 	}
@@ -80,6 +135,12 @@ func (a *App) start(ctx context.Context) {
 	if err != nil {
 		a.fatal = err.Error()
 		runtime.EventsEmit(ctx, "notice", a.fatal)
+		return
+	}
+	services(a)
+	_ = menuSet(!a.eng.Settings().NoMenu)
+	if loginGet() {
+		_ = loginSet(true) // the app may have been moved since
 	}
 }
 
@@ -91,52 +152,61 @@ func (a *App) stop() {
 
 func (a *App) transfer(t core.Transfer) {
 	a.mu.Lock()
-	_, known := a.last[t.ID]
-	a.last[t.ID] = t
-	if t.State == "done" && t.Dir == "in" {
-		a.saved[t.ID] = t.Paths
+	if a.last[t.ID].Seq < t.Seq {
+		a.last[t.ID] = t
 	}
 	a.mu.Unlock()
 	runtime.EventsEmit(a.ctx, "transfer", t)
-	if t.Dir == "in" && t.State == "waiting" && !known {
-		a.front()
+	if t.Dir == "in" && t.State == "done" {
+		attention()
 	}
 }
 
-// front brings the window up so an incoming request is seen.
 func (a *App) front() {
-	if a.ctx == nil {
+	a.mu.Lock()
+	ctx := a.ctx
+	a.mu.Unlock()
+	if ctx == nil {
 		return
 	}
-	runtime.Show(a.ctx)
-	runtime.WindowUnminimise(a.ctx)
-	runtime.WindowShow(a.ctx)
-	runtime.WindowSetAlwaysOnTop(a.ctx, true)
-	time.AfterFunc(700*time.Millisecond, func() { runtime.WindowSetAlwaysOnTop(a.ctx, false) })
+	runtime.Show(ctx)
+	runtime.WindowUnminimise(ctx)
+	runtime.WindowShow(ctx)
+	runtime.WindowSetAlwaysOnTop(ctx, true)
+	time.AfterFunc(700*time.Millisecond, func() { runtime.WindowSetAlwaysOnTop(ctx, false) })
 }
 
 type State struct {
-	Peers    []core.Peer     `json:"peers"`
-	Settings map[string]any  `json:"settings"`
+	Devices  []core.Device   `json:"devices"`
+	Name     string          `json:"name"`
+	Folder   string          `json:"folder"`
+	Login    bool            `json:"login"`
+	Menu     bool            `json:"menu"`
+	Platform string          `json:"platform"`
 	Notice   string          `json:"notice"`
-	Pending  []core.Transfer `json:"pending"`
+	Staged   []string        `json:"staged"`
+	Jobs     []core.Transfer `json:"jobs"`
 }
 
 func (a *App) State() State {
-	s := State{Peers: []core.Peer{}, Settings: map[string]any{}, Notice: a.fatal, Pending: []core.Transfer{}}
+	s := State{Devices: []core.Device{}, Notice: a.fatal, Jobs: []core.Transfer{}, Platform: goruntime.GOOS}
 	if a.eng == nil {
 		return s
 	}
 	c := a.eng.Settings()
-	s.Peers = a.eng.Peers()
-	s.Settings = map[string]any{"name": c.Name, "visible": c.Visible, "folder": c.Folder, "trusted": c.Trusted}
+	s.Devices, s.Name, s.Folder, s.Menu, s.Login = a.eng.Devices(), c.Name, c.Folder, !c.NoMenu, loginGet()
 	a.mu.Lock()
+	s.Staged = append([]string{}, a.staged...)
 	for _, t := range a.last {
-		s.Pending = append(s.Pending, t)
+		s.Jobs = append(s.Jobs, t)
 	}
 	a.mu.Unlock()
+	slices.SortFunc(s.Jobs, func(x, y core.Transfer) int { return int(x.Seq - y.Seq) })
 	return s
 }
+
+// ClearStaged forgets the files that came from the right-click menu.
+func (a *App) ClearStaged() { a.mu.Lock(); a.staged = nil; a.mu.Unlock() }
 
 func (a *App) ready() error {
 	if a.eng == nil || a.fatal != "" {
@@ -161,10 +231,61 @@ func (a *App) Send(peer string, paths []string) error {
 	return err
 }
 
-func (a *App) Answer(id string, accept, always bool) {
-	if a.eng != nil {
-		a.eng.Answer(id, accept, always)
+func (a *App) Retry(id string) error {
+	if err := a.ready(); err != nil {
+		return err
 	}
+	return a.eng.Retry(id)
+}
+
+func (a *App) PairStart() {
+	if a.eng != nil {
+		a.eng.PairStart()
+	}
+}
+
+func (a *App) PairStop() {
+	if a.eng != nil {
+		a.eng.PairStop()
+	}
+}
+
+func (a *App) PairPick(id string) {
+	if a.eng != nil {
+		a.eng.PairPick(id)
+	}
+}
+
+func (a *App) PairConfirm(yes bool) {
+	if a.eng != nil {
+		a.eng.PairConfirm(yes)
+	}
+}
+
+func (a *App) Remove(id string) error {
+	if err := a.ready(); err != nil {
+		return err
+	}
+	return a.eng.Remove(id)
+}
+
+func (a *App) ForgetAll() error {
+	if err := a.ready(); err != nil {
+		return err
+	}
+	return a.eng.Leave()
+}
+
+func (a *App) SetLogin(on bool) error { return loginSet(on) }
+
+func (a *App) SetMenu(on bool) error {
+	if err := a.ready(); err != nil {
+		return err
+	}
+	if err := menuSet(on); err != nil {
+		return err
+	}
+	return a.eng.SetMenu(on)
 }
 
 func (a *App) Cancel(id string) {
@@ -186,20 +307,6 @@ func (a *App) SetName(n string) error {
 	return a.eng.SetName(n)
 }
 
-func (a *App) SetVisible(v bool) error {
-	if err := a.ready(); err != nil {
-		return err
-	}
-	return a.eng.SetVisible(v)
-}
-
-func (a *App) Untrust(id string) error {
-	if err := a.ready(); err != nil {
-		return err
-	}
-	return a.eng.Untrust(id)
-}
-
 func (a *App) ChangeFolder() error {
 	if err := a.ready(); err != nil {
 		return err
@@ -218,7 +325,7 @@ func (a *App) Show(id string) {
 		return
 	}
 	a.mu.Lock()
-	p := a.saved[id]
+	p := a.last[id].Paths
 	a.mu.Unlock()
 	folder := a.eng.Settings().Folder
 	_ = os.MkdirAll(folder, 0o755)

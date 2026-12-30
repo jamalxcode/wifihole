@@ -18,12 +18,11 @@ import (
 	"time"
 )
 
-// Settings live in a plain file next to the identity. Nothing here is a password.
+// Settings live in a plain file next to the identity.
 type Settings struct {
-	Name    string            `json:"name"`
-	Visible bool              `json:"visible"`
-	Folder  string            `json:"folder"`
-	Trusted map[string]string `json:"trusted"` // fingerprint -> device name
+	Name   string `json:"name"`
+	Folder string `json:"folder"`
+	NoMenu bool   `json:"noMenu"` // right-click menu switched off
 }
 
 func Fingerprint(der []byte) string {
@@ -71,12 +70,9 @@ func loadIdentity(dir string) (tls.Certificate, error) {
 }
 
 func loadSettings(dir string) Settings {
-	s := Settings{Visible: true}
+	var s Settings
 	if b, err := os.ReadFile(filepath.Join(dir, "settings.json")); err == nil {
 		_ = json.Unmarshal(b, &s)
-	}
-	if s.Trusted == nil {
-		s.Trusted = map[string]string{}
 	}
 	return s
 }

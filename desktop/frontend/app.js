@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const api = new Proxy({}, { get: (_, f) => (...a) => window.go.main.App[f](...a) });
 const still = matchMedia("(prefers-reduced-motion: reduce)");
-let peers = [], settings = {}, jobs = new Map(), staged = [], asking = null, target = null;
+let peers = [], state = {}, jobs = new Map(), staged = [], target = null, pair = { stage: "off", found: [] };
 
 const icons = {
   mac: '<path d="M5 6h14v10H5zM2.5 19h19"/>', windows: '<path d="M3 5h18v11H3zM9 20h6M12 16v4"/>',
@@ -12,7 +12,8 @@ const icons = {
 const size = n => { let u = ["B", "kB", "MB", "GB", "TB"], i = 0; while (n >= 1000 && i < 4) { n /= 1000; i++; } return (i && n < 10 ? n.toFixed(1) : Math.round(n)) + " " + u[i]; };
 const files = n => n === 1 ? "1 file" : n + " files";
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-const over = t => ["done", "declined", "stopped", "failed"].includes(t.state);
+const over = t => ["done", "stopped", "failed"].includes(t.state);
+const svg = os => '<svg viewBox="0 0 24 24">' + (icons[os] || icons.other) + "</svg>";
 
 let noticeBase = "", noticeTimer;
 function notice(s, brief) {
@@ -38,7 +39,7 @@ function draw(now) {
   if (c.width !== Math.round(s.w * r) || c.height !== Math.round(s.h * r)) { c.width = Math.round(s.w * r); c.height = Math.round(s.h * r); place(); }
   const g = c.getContext("2d");
   g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, s.w, s.h);
-  if (peers.length > 6) return;
+  if (peers.length > 6 || !peers.length) return;
   const css = getComputedStyle(document.documentElement), ink = css.getPropertyValue("--well"), pull = css.getPropertyValue("--pull");
   g.lineWidth = 1;
   for (let j = 0; j < 11; j++) {
@@ -56,7 +57,7 @@ function draw(now) {
   }
   const t = still.matches ? .5 : now / 1400;
   for (const job of jobs.values()) {
-    if (over(job) || job.state === "connecting") continue;
+    if (job.state !== "active" && job.state !== "paused") continue;
     const i = peers.findIndex(p => p.id === job.peerID);
     if (i < 0) continue;
     const a = angle(i, peers.length);
@@ -95,13 +96,14 @@ function place() {
 function showPeers() {
   const held = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
   $("ring").replaceChildren(...peers.map(p => {
-    const b = el("button", "dev"), i = el("i"), n = el("span", "", p.name);
-    i.innerHTML = '<svg viewBox="0 0 24 24">' + (icons[p.os] || icons.other) + "</svg>";
-    n.dir = "auto"; b.dataset.id = p.id; b.title = p.name; b.setAttribute("aria-label", "Send to " + p.name);
+    const b = el("button", "dev" + (p.online ? "" : " off")), i = el("i"), n = el("span", "", p.name);
+    i.innerHTML = svg(p.os);
+    n.dir = "auto"; b.dataset.id = p.id; b.setAttribute("aria-label", p.online ? "Send to " + p.name : p.name + ", not on this Wi-Fi");
     b.append(i, n); b.onclick = () => choose(p);
     return b;
   }));
   if (held) { const b = [...$("ring").children].find(x => x.dataset.id === held); if (b) b.focus(); }
+  $("first").hidden = peers.length > 0; $("add").hidden = !peers.length;
   place(); progressRings(); showHint(); redraw();
 }
 function progressRings() {
@@ -111,25 +113,24 @@ function progressRings() {
   }
 }
 function showHint() {
-  $("hint").hidden = peers.length > 6;
-  $("hint").textContent = settings.visible === false ? "You're hidden. Turn on Visible in Settings to find and receive."
-    : !peers.length ? "Looking for devices. Open Wifihole on another one, on this same Wi-Fi."
+  const on = peers.filter(p => p.online).length;
+  $("hint").hidden = !peers.length || peers.length > 6;
+  $("hint").textContent = !on ? "Your devices aren't on this Wi-Fi right now. Open Wifihole on them."
     : staged.length ? "Click the device to send to." : "Click a device, or drop files on it.";
+  $("seen").textContent = !peers.length ? "Not paired yet" : on === 1 ? "1 device ready" : on + " devices ready";
 }
-function showMe() {
-  $("name").textContent = settings.name || "Wifihole";
-  $("seen").textContent = settings.visible === false ? "Hidden" : "Visible on this Wi-Fi";
-  showHint();
-}
+function showMe() { $("name").textContent = state.name || "Wifihole"; showHint(); }
 
-async function send(id, paths) { if (!paths || !paths.length) return; try { await api.Send(id, paths); setStaged([]); } catch (e) { trouble(e); } }
+async function send(id, paths) { if (!paths || !paths.length) return; try { await api.Send(id, paths); clearStaged(); } catch (e) { trouble(e); } }
+function clearStaged() { api.ClearStaged(); setStaged([]); }
 function setStaged(p) {
   staged = p; $("staged").hidden = !p.length;
   $("staged").firstChild.textContent = p.length === 1 ? p[0].split(/[\\/]/).pop() + " is ready to send" : p.length + " items are ready to send";
   showHint();
 }
-$("unstage").onclick = () => setStaged([]);
+$("unstage").onclick = clearStaged;
 function choose(p) {
+  if (!p.online) return trouble(p.name + " isn't on this Wi-Fi right now. Open Wifihole there first.");
   if (staged.length) return send(p.id, staged);
   target = p; $("pickWho").textContent = "Send to " + p.name; $("pick").showModal();
 }
@@ -148,19 +149,22 @@ function speed(j) {
 function row(j) {
   let r = document.getElementById("j" + j.id);
   if (!r) { r = el("div", "job"); r.id = "j" + j.id; $("log").prepend(r); while ($("log").children.length > 30) { const x = $("log").lastChild; jobs.delete(x.id.slice(1)); x.remove(); } }
-  r.className = "job " + (j.state === "done" ? "done" : j.state === "failed" ? "failed" : "");
+  r.className = "job " + (["done", "failed", "paused"].includes(j.state) ? j.state : "");
   const title = el("b", "", j.title), p = el("p"); title.dir = "auto";
   const who = (j.dir === "in" ? "From " : "To ") + "\u2068" + j.peer + "\u2069";
   const out = [title, p];
+  const bar = () => { const g = el("progress"); g.max = j.total || 1; g.value = j.done; out.push(g); };
   if (j.state === "connecting") p.textContent = who + ". Connecting…";
-  else if (j.state === "waiting" && j.dir === "out") p.append("Waiting for \u2068" + j.peer + "\u2069 to accept. Number: ", el("strong", "", j.code));
-  else if (j.state === "waiting") p.textContent = who + ". Waiting for your answer";
-  else if (j.state === "active") { p.textContent = who + ". " + size(j.done) + " of " + size(j.total) + speed(j); const g = el("progress"); g.max = j.total || 1; g.value = j.done; out.push(g); }
+  else if (j.state === "active") { p.textContent = who + ". " + size(j.done) + " of " + size(j.total) + speed(j); bar(); }
+  else if (j.state === "paused") { p.textContent = "Paused at " + size(j.done) + ". It continues when \u2068" + j.peer + "\u2069 is back on the Wi-Fi."; bar(); }
   else if (j.state === "done") p.append(el("em", "", j.dir === "in" ? "Received" : "Sent"), " " + (j.dir === "in" ? "from " : "to ") + "\u2068" + j.peer + "\u2069. " + size(j.total));
-  else p.textContent = who + ". " + j.error;
+  else p.textContent = j.error.includes(j.peer) ? j.error : who + ". " + j.error;
   let b = r.querySelector("button");
-  const act = !over(j) && !(j.dir === "in" && j.state === "waiting") ? "Cancel" : j.state === "done" && j.dir === "in" ? "Show" : "";
-  if (act && (!b || b.textContent !== act)) { b = el("button", "", act); b.onclick = () => act === "Cancel" ? api.Cancel(j.id) : api.Show(j.id); }
+  const act = !over(j) ? "Cancel" : j.state === "done" ? (j.dir === "in" ? "Show" : "") : j.dir === "out" ? "Retry" : "";
+  if (act && (!b || b.textContent !== act)) {
+    b = el("button", "", act);
+    b.onclick = async () => { try { await api[act](j.id); } catch (e) { trouble(e); } };
+  }
   // keep the same button node while progress ticks, so a click on Cancel always lands
   for (const c of [...r.children]) if (c !== b || !act) c.remove();
   if (act && !b.isConnected) r.append(b);
@@ -168,51 +172,72 @@ function row(j) {
 }
 function onTransfer(t) {
   const old = jobs.get(t.id);
-  if (old && over(old)) return;
-  if (old) { t.mark = old.mark; t.rate = old.rate; }
+  if (old && old.seq >= t.seq) return;
+  if (old && old.state === "active") { t.mark = old.mark; t.rate = old.rate; }
   jobs.set(t.id, t); row(t); progressRings(); redraw();
-  if (asking === t.id && t.state !== "waiting") { asking = null; $("ask").close(); }
-  nextAsk();
 }
-function nextAsk() {
-  if (asking) return;
-  const t = [...jobs.values()].find(j => j.dir === "in" && j.state === "waiting" && !j.answered);
-  if (!t) return;
-  for (const d of document.querySelectorAll("dialog[open]")) d.close();
-  asking = t.id;
-  $("askWho").textContent = t.peer + " wants to send you " + (t.count === 1 ? "a file" : files(t.count));
-  $("askWhat").textContent = size(t.total) + " in total";
-  $("askList").replaceChildren(...t.names.slice(0, 20).map(n => { const li = el("li", "", n); li.dir = "auto"; return li; }), ...(t.count > 20 ? [el("li", "", "and " + (t.count - 20) + " more")] : []));
-  $("askCode").textContent = t.code; $("askAlways").checked = false;
-  $("ask").showModal(); $("askWho").focus();
+
+/* pairing */
+function showPair(p) {
+  const was = pair.stage; pair = p;
+  if (p.stage === "off") { if ($("pairing").open) $("pairing").close(); return; }
+  const text = { looking: ["Pair a device", p.found.length ? "Choose your other device." : "On your other device, open Wifihole and choose Pair a device too. It will show up here."],
+    code: ["Is this the number on \u2068" + p.peer + "\u2069 too?", "If both screens show the same number, they are talking straight to each other."],
+    waiting: ["Now confirm on \u2068" + p.peer + "\u2069", "Choose Yes, pair there as well."],
+    done: ["Paired with \u2068" + p.peer + "\u2069", "That's it. From now on, files between them arrive without asking."],
+    error: ["Not paired", p.error] }[p.stage];
+  $("pairTitle").textContent = text[0]; $("pairText").textContent = text[1];
+  $("pairCode").hidden = p.stage !== "code" && p.stage !== "waiting";
+  $("pairCode").textContent = p.code.slice(0, 3) + " " + p.code.slice(3);
+  $("pairFound").replaceChildren(...(p.stage === "looking" ? p.found : []).map(d => {
+    const li = el("li"), b = el("button"), n = el("span", "", d.name); n.dir = "auto"; b.innerHTML = svg(d.os); b.append(n);
+    b.onclick = () => { b.disabled = true; api.PairPick(d.id); }; li.append(b); return li;
+  }));
+  if (was !== p.stage || !$("pairRow").children.length) {
+    const btn = (t, f, c) => { const b = el("button", c || "", t); b.onclick = f; return b; };
+    const stop = () => { api.PairStop(); $("pairing").close(); };
+    $("pairRow").replaceChildren(...{ looking: [btn("Cancel", stop)], waiting: [btn("Cancel", stop)],
+      code: [btn("No", () => api.PairConfirm(false)), btn("Yes, pair", () => api.PairConfirm(true), "main")],
+      done: [btn("Pair another", () => api.PairStart()), btn("Done", () => $("pairing").close(), "main")],
+      error: [btn("Close", stop), btn("Try again", () => api.PairStart(), "main")] }[p.stage]);
+  }
+  if (!$("pairing").open) { for (const d of document.querySelectorAll("dialog[open]")) d.close(); $("pairing").showModal(); $("pairTitle").focus(); }
 }
-function reply(yes) {
-  const id = asking; if (!id) return;
-  const always = $("askAlways").checked;
-  jobs.get(id).answered = true; asking = null; $("ask").close();
-  Promise.resolve(api.Answer(id, yes, yes && always)).then(async () => { if (always) settings = (await api.State()).settings; });
-  nextAsk();
-}
-$("yes").onclick = () => reply(true); $("no").onclick = () => reply(false);
-$("ask").addEventListener("cancel", e => { e.preventDefault(); reply(false); });
+$("add").onclick = $("firstPair").onclick = () => api.PairStart();
+$("pairing").addEventListener("cancel", () => { if (pair.stage !== "done") api.PairStop(); });
 
 /* settings */
-function fillPrefs() {
-  $("prefName").value = settings.name; $("prefVisible").checked = settings.visible; $("prefFolder").textContent = settings.folder;
-  const t = Object.entries(settings.trusted || {}); $("trustBox").hidden = !t.length;
-  $("trust").replaceChildren(...t.map(([id, n]) => { const li = el("li"), s = el("span", "", n), b = el("button", "", "Ask again"); s.dir = "auto"; b.onclick = async () => { await api.Untrust(id); await reload(); fillPrefs(); }; li.append(s, b); return li; }));
+let sureDo = null;
+function sure(title, text, yes, f) { $("sureTitle").textContent = title; $("sureText").textContent = text; $("sureYes").textContent = yes; sureDo = f; $("sure").showModal(); }
+$("sureYes").onclick = async () => { $("sure").close(); await tryPref(sureDo); };
+async function tryPref(f) {
+  $("prefError").hidden = true;
+  try { await f(); } catch (x) { $("prefError").textContent = String(x && x.message || x).replace(/^./, c => c.toUpperCase()); $("prefError").hidden = false; }
+  await reload(); fillPrefs();
 }
-async function reload() { settings = (await api.State()).settings; showMe(); }
-$("settings").onclick = async () => { await reload(); fillPrefs(); $("prefs").showModal(); };
-$("prefName").onchange = async e => { try { await api.SetName(e.target.value); } catch (x) { trouble(x); } await reload(); e.target.value = settings.name; };
-$("prefVisible").onchange = async e => { try { await api.SetVisible(e.target.checked); } catch (x) { trouble(x); } reload(); };
-$("prefChange").onclick = async () => { try { await api.ChangeFolder(); } catch (x) { trouble(x); } await reload(); fillPrefs(); };
-$("again").onclick = () => { api.Refresh(); $("again").textContent = "Searching…"; setTimeout(() => $("again").textContent = "Search again", 2500); };
+function fillPrefs() {
+  $("prefName").value = state.name; $("prefFolder").textContent = state.folder; $("prefLogin").checked = state.login; $("prefMenu").checked = state.menu;
+  $("menuBox").hidden = state.platform !== "windows"; $("menuMac").hidden = state.platform !== "darwin";
+  $("mineBox").hidden = !peers.length;
+  $("mine").replaceChildren(...peers.map(p => {
+    const li = el("li"), s = el("span", "", p.name), b = el("button", "", "Remove"); s.dir = "auto"; s.append(el("small", "", p.online ? "Here" : "Away"));
+    b.onclick = () => sure("Remove " + p.name + "?", "It can no longer send to or receive from any of your devices.", "Remove", () => api.Remove(p.id));
+    li.append(s, b); return li;
+  }), (() => { const li = el("li"), b = el("button", "quiet", "Forget all devices"); b.onclick = () => sure("Forget all devices?", "This computer leaves your other devices and must be paired again.", "Forget all", () => api.ForgetAll()); li.append(b); return li; })());
+}
+async function reload() { const s = await api.State(); state = s; peers = s.devices || []; showMe(); showPeers(); }
+$("settings").onclick = async () => { $("prefError").hidden = true; await reload(); fillPrefs(); $("prefs").showModal(); };
+$("prefName").onchange = e => tryPref(() => api.SetName(e.target.value));
+$("prefLogin").onchange = e => tryPref(() => api.SetLogin(e.target.checked));
+$("prefMenu").onchange = e => tryPref(() => api.SetMenu(e.target.checked));
+$("prefChange").onclick = () => tryPref(() => api.ChangeFolder());
 
 addEventListener("contextmenu", e => { if (!e.target.closest("input")) e.preventDefault(); });
 (async function () {
   const rt = window.runtime;
-  rt.EventsOn("peers", p => { peers = p || []; showPeers(); });
+  rt.EventsOn("devices", p => { peers = p || []; showPeers(); if ($("prefs").open && !$("prefs").contains(document.activeElement)) fillPrefs(); });
+  rt.EventsOn("pair", showPair);
+  rt.EventsOn("staged", setStaged);
   rt.EventsOn("transfer", onTransfer);
   rt.EventsOn("notice", s => notice(s));
   rt.OnFileDrop((x, y, paths) => {
@@ -220,9 +245,8 @@ addEventListener("contextmenu", e => { if (!e.target.closest("input")) e.prevent
     const hit = document.elementFromPoint(x, y), dev = hit && hit.closest(".dev");
     dev ? send(dev.dataset.id, paths) : setStaged(paths);
   }, false);
-  const s = await api.State();
-  settings = s.settings; peers = s.peers || [];
-  if (s.notice) notice(s.notice);
-  showMe(); showPeers();
-  (s.pending || []).forEach(onTransfer);
+  await reload();
+  if (state.notice) notice(state.notice);
+  if (state.staged && state.staged.length) setStaged(state.staged);
+  (state.jobs || []).forEach(onTransfer);
 })();

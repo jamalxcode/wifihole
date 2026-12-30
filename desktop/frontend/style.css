@@ -1,5 +1,5 @@
-:root{color-scheme:light dark;--paper:#eef2fa;--sheet:#fff;--ink:#17215c;--soft:#56608f;--line:#a9b6e0;--rule:#cdd6ee;--pull:#c81e5b;--on:#fff;--good:#0f7a55;--node:#fff;--well:23,33,92}
-@media(prefers-color-scheme:dark){:root{--paper:#1a2354;--sheet:#26316c;--ink:#eef1ff;--soft:#b3bde8;--line:#5c6bb8;--rule:#3a478c;--pull:#ff6f9f;--on:#1a0a24;--good:#6fe0b4;--node:#26316c;--well:190,203,255}}
+:root{color-scheme:light dark;--paper:#eef2fa;--sheet:#fff;--ink:#17215c;--soft:#56608f;--line:#a9b6e0;--rule:#cdd6ee;--pull:#d2342c;--on:#fff;--good:#0f7a55;--node:#fff;--well:23,33,92}
+@media(prefers-color-scheme:dark){:root{--paper:#1a2354;--sheet:#26316c;--ink:#eef1ff;--soft:#b3bde8;--line:#5c6bb8;--rule:#3a478c;--pull:#ff8172;--on:#1a0a24;--good:#6fe0b4;--node:#26316c;--well:190,203,255}}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{display:flex;flex-direction:column;background:var(--paper);color:var(--ink);font:15px/1.4 "Avenir Next","Segoe UI Variable Text","Segoe UI",Roboto,sans-serif;user-select:none;-webkit-user-select:none;cursor:default;overflow:hidden}
@@ -27,6 +27,9 @@ main{position:relative;flex:1;min-height:270px;overflow:auto}
 .dev:hover i,.dev.over i,.dev.wails-drop-target-active i{transform:scale(1.12);background:var(--pull)}
 #ring.many{position:relative;display:grid;grid-template-columns:repeat(auto-fill,minmax(112px,1fr));gap:14px;padding:16px}
 #ring.many .dev{position:static;margin:0 auto}
+.dev.off{opacity:.5}
+#first{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px 40px;background:var(--paper)}
+#first img{margin-bottom:14px}#first p{color:var(--soft);margin:2px 0 18px;max-width:34ch;text-wrap:balance}#first button{padding:11px 22px}
 #staged{display:flex;align-items:center;gap:8px;margin:0 20px 8px;padding:8px 8px 8px 14px;background:var(--ink);color:var(--paper);border-radius:8px;font-weight:600}
 #staged span{flex:1;min-width:0}
 #staged button{color:inherit}
@@ -49,9 +52,6 @@ h2:focus-visible{outline:0}
 dialog p{margin:0 0 12px;color:var(--soft)}
 dialog ul{list-style:none;margin:0 0 14px;padding:0;max-height:110px;overflow:auto;font-size:14px}
 dialog li{text-align:left;padding:3px 0;overflow-wrap:anywhere}
-.code{display:flex;align-items:center;gap:16px;padding:12px 0;border-block:1.5px solid var(--rule);margin-bottom:12px}
-.code strong{font-size:38px;line-height:1;letter-spacing:.06em;font-variant-numeric:tabular-nums}
-.code span{font-size:13.5px;color:var(--soft)}
 .check{display:flex;gap:10px;align-items:flex-start;margin:0 0 16px}
 .check input{width:18px;height:18px;margin:2px 0 0;accent-color:var(--pull);flex:none}
 small{display:block;color:var(--soft);font-size:13px}
@@ -63,3 +63,15 @@ small{display:block;color:var(--soft);font-size:13px}
 .folder output,#trust li span{flex:1;min-width:0;overflow-wrap:anywhere;color:var(--soft);font-size:14px}
 #trust li button{padding:3px 10px;font-size:13px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+#pairCode{display:block;font-size:46px;line-height:1;letter-spacing:.08em;font-variant-numeric:tabular-nums;text-align:center;padding:20px 0;margin:4px 0 16px;border-block:1.5px solid var(--rule)}
+#pairFound{max-height:240px}#pairFound:empty{display:none}
+#pairFound li{padding:4px 0}
+#pairFound button{width:100%;text-align:start;padding:12px 14px;display:flex;gap:12px;align-items:center;overflow-wrap:anywhere}
+#pairFound svg{width:24px;height:24px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+#mine li{display:flex;gap:10px;align-items:center;padding:5px 0}
+#mine li span{flex:1;min-width:0;overflow-wrap:anywhere}#mine li small{display:inline;margin-inline-start:6px}
+#mine li button{padding:3px 10px;font-size:13px}
+#mine{max-height:170px}
+button.danger{background:var(--pull);border-color:var(--pull);color:var(--on)}
+dialog p.bad{color:var(--pull)}
+.job.paused p{color:var(--ink)}

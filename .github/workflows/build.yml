@@ -17,6 +17,7 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - run: cd desktop && go test -race ./core
       - run: tests/run.sh
+        timeout-minutes: 20
 
   desktop:
     strategy:
@@ -34,30 +35,12 @@ jobs:
       - run: go install github.com/wailsapp/wails/v2/cmd/wails@$WAILS
       - run: go vet .
       - run: wails build -clean -trimpath -platform ${{ matrix.platform }}
-      - name: Package and try it (Mac)
-        if: matrix.out == 'mac'
-        run: |
-          codesign --force --deep --sign - build/bin/Wifihole.app
-          codesign --verify --deep --strict build/bin/Wifihole.app
-          lipo -archs build/bin/Wifihole.app/Contents/MacOS/Wifihole
-          grep -A1 NSLocalNetwork build/bin/Wifihole.app/Contents/Info.plist
-          mkdir -p ../out && ditto -c -k --keepParent build/bin/Wifihole.app ../out/Wifihole-mac.zip
-          open build/bin/Wifihole.app; sleep 12
-          screencapture -x ../out/screen-mac.png || true
-          pgrep -x Wifihole && lsof -nP -iUDP:47810 -iTCP:47810
-          ls -la "$HOME/Library/Application Support/Wifihole"
-      - name: Package and try it (Windows)
-        if: matrix.out == 'windows'
+      - run: go test .
+      - if: matrix.out == 'mac'
+        run: bash ../tests/mac.sh
+      - if: matrix.out == 'windows'
         shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force ../out | Out-Null
-          Copy-Item build/bin/Wifihole.exe ../out/Wifihole-windows.exe
-          Start-Process build/bin/Wifihole.exe; Start-Sleep 15
-          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
-          $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $m=New-Object System.Drawing.Bitmap $b.Width,$b.Height
-          [System.Drawing.Graphics]::FromImage($m).CopyFromScreen(0,0,0,0,$m.Size); $m.Save("$PWD/../out/screen-windows.png")
-          Get-Process Wifihole; Get-NetUDPEndpoint -LocalPort 47810; Get-NetTCPConnection -LocalPort 47810 -State Listen
-          Get-ChildItem "$env:APPDATA/Wifihole"
+        run: ../tests/windows.ps1
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: '${{ matrix.out }}', path: out }

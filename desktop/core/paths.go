@@ -3,7 +3,6 @@ package core
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -15,6 +14,7 @@ import (
 type Item struct {
 	Name string // relative, forward slashes
 	Size int64
+	Time int64 // last change, so a changed file is never resumed
 	Path string
 }
 
@@ -32,7 +32,7 @@ func collect(paths []string) ([]Item, error) {
 			if !st.Mode().IsRegular() {
 				return nil, fmt.Errorf("%s is not a normal file", base)
 			}
-			out = append(out, Item{base, st.Size(), p})
+			out = append(out, Item{base, st.Size(), st.ModTime().UnixMilli(), p})
 			continue
 		}
 		err = filepath.WalkDir(p, func(q string, d fs.DirEntry, err error) error {
@@ -50,7 +50,7 @@ func collect(paths []string) ([]Item, error) {
 			if err != nil {
 				return err
 			}
-			out = append(out, Item{base + "/" + filepath.ToSlash(rel), fi.Size(), q})
+			out = append(out, Item{base + "/" + filepath.ToSlash(rel), fi.Size(), fi.ModTime().UnixMilli(), q})
 			return nil
 		})
 		if err != nil {
@@ -143,76 +143,4 @@ func uniquePath(p string) string {
 			return q
 		}
 	}
-}
-
-// saver writes incoming files under one folder, never replacing what is there.
-type saver struct {
-	root string
-	tops map[string]string
-	kept []string // what to show in the file manager
-}
-
-func (s *saver) save(name string, size int64, r io.Reader, progress func(int)) error {
-	parts := cleanPath(name)
-	var final string
-	if len(parts) == 1 {
-		final = uniquePath(filepath.Join(s.root, parts[0]))
-	} else {
-		top, ok := s.tops[parts[0]]
-		if !ok {
-			top = uniquePath(filepath.Join(s.root, parts[0]))
-			if err := os.MkdirAll(top, 0o755); err != nil {
-				return err
-			}
-			s.tops[parts[0]] = top
-			s.kept = append(s.kept, top)
-		}
-		final = filepath.Join(append([]string{top}, parts[1:]...)...)
-		if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
-			return err
-		}
-		final = uniquePath(final)
-	}
-	f, err := os.CreateTemp(filepath.Dir(final), ".wifihole-*.part")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	ok := false
-	defer func() {
-		if !ok {
-			f.Close()
-			os.Remove(tmp)
-		}
-	}()
-	buf := make([]byte, chunk)
-	for left := size; left > 0; {
-		n := int64(len(buf))
-		if left < n {
-			n = left
-		}
-		k, err := io.ReadFull(r, buf[:n])
-		if err != nil {
-			return errStopped
-		}
-		if _, err := f.Write(buf[:k]); err != nil {
-			return err
-		}
-		left -= int64(k)
-		progress(k)
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	_ = os.Chmod(tmp, 0o644)
-	final = uniquePath(final)
-	if err := os.Rename(tmp, final); err != nil {
-		return err
-	}
-	ok = true
-	markDownloaded(final)
-	if len(parts) == 1 {
-		s.kept = append(s.kept, final)
-	}
-	return nil
 }

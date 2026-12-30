@@ -1,6 +1,8 @@
 # Wifihole
 
-Sends files between Mac, Windows and Android on the same Wi-Fi. No account, password, server or internet.
+<img src="desktop/frontend/icon.png" width="96" alt="">
+
+Sends files between your own Mac, Windows and Android devices on the same Wi-Fi. Pair them once; after that files simply arrive. No account, password, server or internet, and nobody else on the Wi-Fi can see your devices.
 
 - `desktop/` Mac and Windows app: Go engine in `core/`, window in `frontend/` (Wails)
 - `android/` Android app: Java, no libraries. `core/` is the same engine with no Android code in it
@@ -25,5 +27,7 @@ Android only installs an update signed with the same key, so the real one is kep
 ## Limits
 
 - Devices must be on the same network. Guest Wi-Fi often blocks devices from seeing each other.
-- Folders can be sent from a computer, not from the phone. Links inside folders and empty folders are skipped, so zip a Mac `.app` before sending it.
+- Links inside folders and empty folders are skipped, so zip a Mac `.app` before sending it.
+- Android doesn't let apps read the whole Downloads folder or the top of the storage. Pick a folder inside them.
 - On Windows, minimise the window to keep receiving; closing it quits. On Mac, closing hides it.
+- On Mac, right-click sending and opening at login need the app to be in Applications.

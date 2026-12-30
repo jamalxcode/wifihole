@@ -34,12 +34,13 @@ import java.util.concurrent.Executors;
 /** Owns the engine, and decides when it runs. */
 public final class App extends Application implements Engine.Events, Engine.Binder {
     interface Screen {
-        void peers(List<Engine.Peer> p);
+        void devices(List<Engine.Device> d);
         void transfer(Engine.Transfer t);
+        void pair(Engine.PairState p);
         void notice(String s);
     }
 
-    static final String KEEP = "keep", ASK = "ask", DONE = "done";
+    static final String KEEP = "keep", DONE = "done";
 
     final Handler main = new Handler(Looper.getMainLooper());
     final ExecutorService work = Executors.newSingleThreadExecutor();
@@ -48,6 +49,9 @@ public final class App extends Application implements Engine.Events, Engine.Bind
     Engine engine;
     /** Files waiting for the user to choose a device. */
     List<Engine.Source> staged = new ArrayList<>();
+    /** The device that a file picker was opened for. */
+    String target;
+    Engine.PairState pair = new Engine.PairState();
     String notice = "", fatal = "";
     private Screen screen;
     private volatile Network wifi;
@@ -60,7 +64,7 @@ public final class App extends Application implements Engine.Events, Engine.Bind
         super.onCreate();
         NotificationManager n = getSystemService(NotificationManager.class);
         n.createNotificationChannel(new NotificationChannel(KEEP, "Ready to receive", NotificationManager.IMPORTANCE_MIN));
-        n.createNotificationChannel(new NotificationChannel(ASK, "Incoming files", NotificationManager.IMPORTANCE_HIGH));
+        n.deleteNotificationChannel("ask"); // from version 1
         n.createNotificationChannel(new NotificationChannel(DONE, "Received files", NotificationManager.IMPORTANCE_DEFAULT));
         WifiManager w = getSystemService(WifiManager.class);
         hear = w.createMulticastLock("wifihole");
@@ -151,40 +155,41 @@ public final class App extends Application implements Engine.Events, Engine.Bind
 
     // ---- news from the engine, moved to the main thread
 
-    @Override public void peers(List<Engine.Peer> p) { main.post(() -> { if (screen != null) screen.peers(p); }); }
+    @Override public void devices(List<Engine.Device> d) { main.post(() -> { if (screen != null) screen.devices(engine.devices()); }); }
 
     @Override public void notice(String s) { main.post(() -> { notice = s; if (screen != null) screen.notice(s); }); }
+
+    @Override public void pair(Engine.PairState p) { main.post(() -> { pair = p; if (screen != null) screen.pair(p); }); }
 
     @Override public void transfer(Engine.Transfer t) {
         main.post(() -> {
             Engine.Transfer old = jobs.get(t.id);
-            if (old != null && old.finished()) return;
+            if (old != null && old.seq >= t.seq) return;
             jobs.put(t.id, t);
             List<String> gone = new ArrayList<>();
             for (Engine.Transfer j : jobs.values()) if (j.finished() && jobs.size() - gone.size() > 30) gone.add(j.id);
             for (String g : gone) jobs.remove(g);
-            boolean change = old == null || !old.state.equals(t.state);
-            if (change) {
+            if (old == null || !old.state.equals(t.state)) {
                 keepAlive();
                 boolean moving = false;
-                for (Engine.Transfer j : jobs.values()) moving |= j.state.equals("active");
+                for (Engine.Transfer j : jobs.values()) moving |= !j.finished();
                 if (moving) { fast.acquire(); awake.acquire(3_600_000); } else { fast.release(); if (awake.isHeld()) awake.release(); }
-                if (screen == null && t.incoming) tell(t);
-                if (t.finished() && screen == null) { main.removeCallbacks(rest); main.postDelayed(rest, 5_000); }
+                if (screen == null && t.finished()) {
+                    tell(t);
+                    main.removeCallbacks(rest);
+                    main.postDelayed(rest, 5_000);
+                }
             }
             if (screen != null) screen.transfer(t);
         });
     }
 
     private void tell(Engine.Transfer t) {
-        NotificationManager n = getSystemService(NotificationManager.class);
-        int id = t.id.hashCode() | 2;
-        if (t.state.equals("waiting")) {
-            n.notify(id, note(ASK).setContentTitle(t.peer + " wants to send you a file").setContentText(t.title + ", " + Names.size(t.total) + ". Tap to answer.")
-                    .setCategory(Notification.CATEGORY_CALL).setTimeoutAfter(120_000).build());
-        } else if (t.state.equals("done")) {
-            n.notify(id, note(DONE).setContentTitle("Received " + t.title).setContentText("From " + t.peer + ". Saved in Downloads, Wifihole.").build());
-        } else n.cancel(id);
+        if (t.state.equals("stopped")) return;
+        boolean done = t.state.equals("done");
+        getSystemService(NotificationManager.class).notify(t.id.hashCode() | 2, note(DONE)
+                .setContentTitle(done ? (t.incoming ? "Received " : "Sent ") + t.title : t.title + " didn't finish")
+                .setContentText(!done ? t.error : t.incoming ? "From " + t.peer + ". Saved in Downloads, Wifihole." : "To " + t.peer + ".").build());
     }
 
     Notification.Builder note(String channel) {

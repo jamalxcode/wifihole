@@ -1,13 +1,16 @@
 package core
 
 import (
-	"crypto/sha256"
+	"bytes"
 	"crypto/tls"
 	"encoding/hex"
+	"encoding/json"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -22,156 +25,468 @@ func TestOnlyThisNetwork(t *testing.T) {
 	if b := broadcastOf(nets[0]).String(); b != "192.168.1.255" {
 		t.Error(b)
 	}
-	if n := len(sweep(nets[0])); n != 253 {
-		t.Error(n)
-	}
 }
 
 func TestNamesCannotEscape(t *testing.T) {
 	root := t.TempDir()
-	s := &saver{root: filepath.Join(root, "in"), tops: map[string]string{}}
-	os.MkdirAll(s.root, 0o755)
-	for _, n := range []string{"../../evil.txt", "/etc/passwd", `C:\Windows\x.dll`, `..\..\y`, "..", "", "a/../../b", "CON.txt", "x\u202Egpj.exe", "a:b", strings.Repeat("ص", 300) + ".pdf", "nul"} {
-		if err := s.save(n, 2, strings.NewReader("ok"), func(int) {}); err != nil {
-			t.Errorf("%q: %v", n, err)
+	in := filepath.Join(root, "in")
+	var files []fileInfo
+	for _, n := range []string{"../../evil.txt", "/etc/passwd", `C:\Windows\x.dll`, `..\..\y`, "..", "", "a/../../b", "CON.txt", "x\u202Egpj.exe", "a:b", ".incoming/x", strings.Repeat("ص", 300) + ".pdf", "nul"} {
+		files = append(files, fileInfo{n, 0, 0})
+	}
+	j, err := openJob(in, strings.Repeat("a", 64), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range files {
+		if err := j.open(0); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.finish(); err != nil {
+			t.Fatal(err)
 		}
 	}
-	e, _ := os.ReadDir(root)
-	if len(e) != 1 {
+	j.close(true)
+	if e, _ := os.ReadDir(root); len(e) != 1 {
 		t.Fatal("something was written outside the folder")
 	}
-	filepath.Walk(s.root, func(p string, i os.FileInfo, _ error) error {
-		if strings.ContainsAny(i.Name(), "\u202E:") || strings.HasSuffix(i.Name(), ".part") || strings.EqualFold(i.Name(), "con.txt") {
+	filepath.Walk(in, func(p string, i os.FileInfo, _ error) error {
+		if strings.ContainsAny(i.Name(), "\u202E:") || strings.EqualFold(i.Name(), "con.txt") {
 			t.Error("bad name", p)
 		}
 		return nil
 	})
 }
 
-func start(t *testing.T, port, other int, ev Events) *Engine {
-	e, err := New(filepath.Join(t.TempDir(), "conf"), ev)
+// box is one device in a test.
+type box struct {
+	*Engine
+	t    *testing.T
+	port int
+	dir  string
+	mu   sync.Mutex
+	news []Transfer
+	ps   PairState
+	hook func(Transfer)
+}
+
+func boot(t *testing.T, dir, name string, port int, others ...int) *box {
+	b := &box{t: t, port: port, dir: dir}
+	e, err := New(filepath.Join(dir, "conf"), Events{
+		Transfer: func(x Transfer) {
+			b.mu.Lock()
+			b.news = append(b.news, x)
+			h := b.hook
+			b.mu.Unlock()
+			if h != nil {
+				h(x)
+			}
+		},
+		Pair: func(p PairState) { b.mu.Lock(); b.ps = p; b.mu.Unlock() },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.TestMode(port, []int{other})
-	e.SetFolder(filepath.Join(t.TempDir(), "in"))
+	b.Engine = e
+	e.TestMode(port, others)
+	e.SetFolder(filepath.Join(dir, "in"))
+	e.SetName(name)
 	if err := e.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(e.Close)
-	return e
+	return b
 }
 
-// A device in the middle that swaps its random value after seeing ours must be dropped.
-func TestCodeCannotBeSearchedFor(t *testing.T) {
-	asked := make(chan bool, 5)
-	e := start(t, 48801, 48802, Events{Transfer: func(Transfer) { asked <- true }})
-	c, _ := loadIdentity(t.TempDir())
-	conn, err := tls.Dial("tcp4", "127.0.0.1:48801", tlsConfig(c))
+func (b *box) onNews(f func(Transfer)) { b.mu.Lock(); b.hook = f; b.mu.Unlock() }
+
+func (b *box) space(n int64) { b.Engine.mu.Lock(); b.testFree = n; b.Engine.mu.Unlock() }
+
+func (b *box) id() string { b.Engine.mu.Lock(); defer b.Engine.mu.Unlock(); return b.fp }
+
+func (b *box) pairState() PairState { b.mu.Lock(); defer b.mu.Unlock(); return b.ps }
+
+func (b *box) last() Transfer {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var x Transfer
+	for _, n := range b.news {
+		if n.Seq > x.Seq {
+			x = n
+		}
+	}
+	return x
+}
+
+func until(t *testing.T, what string, f func() bool) {
+	t.Helper()
+	for i := 0; i < 600; i++ {
+		if f() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("never happened: " + what)
+}
+
+func pairUp(t *testing.T, a, b *box, yesA, yesB bool) {
+	t.Helper()
+	a.PairStart()
+	b.PairStart()
+	bn := b.Settings().Name
+	id := ""
+	until(t, "found "+bn, func() bool {
+		for _, d := range a.pairState().Found {
+			if d.Name == bn {
+				id = d.ID
+			}
+		}
+		return id != ""
+	})
+	a.PairPick(id)
+	until(t, "codes", func() bool { return a.pairState().Stage == "code" && b.pairState().Stage == "code" })
+	if x, y := a.pairState().Code, b.pairState().Code; x != y || len(x) != 6 {
+		t.Fatal("codes differ", x, y)
+	}
+	a.PairConfirm(yesA)
+	b.PairConfirm(yesB)
+}
+
+func paired(t *testing.T, a, b *box) {
+	t.Helper()
+	pairUp(t, a, b, true, true)
+	until(t, "paired", func() bool { return a.pairState().Stage == "done" && b.pairState().Stage == "done" })
+	until(t, "online", func() bool { return a.online(b) && b.online(a) })
+}
+
+func (b *box) online(o *box) bool {
+	for _, d := range b.Devices() {
+		if d.ID == o.fp && d.Online {
+			return true
+		}
+	}
+	return false
+}
+
+func file(t *testing.T, name string, n int) string {
+	p := filepath.Join(t.TempDir(), name)
+	os.WriteFile(p, bytes.Repeat(random(1<<16), n/(1<<16)+1)[:n], 0o600)
+	return p
+}
+
+func same(t *testing.T, a, b string) {
+	t.Helper()
+	x, _ := os.ReadFile(a)
+	y, err := os.ReadFile(b)
+	if err != nil || !bytes.Equal(x, y) {
+		t.Error("files differ", err)
+	}
+}
+
+func TestPairOnceThenThirdJoins(t *testing.T) {
+	d := []string{t.TempDir(), t.TempDir(), t.TempDir()}
+	a, b := boot(t, d[0], "A", 48901, 48902, 48903), boot(t, d[1], "B", 48902, 48901, 48903)
+	paired(t, a, b)
+	c := boot(t, d[2], "C", 48903, 48901, 48902)
+	paired(t, c, b) // C has never met A
+	until(t, "A and C know each other", func() bool { return a.online(c) && c.online(a) })
+	f := file(t, "x.bin", 3<<20)
+	if _, err := c.Send(a.fp, []string{f}); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "arrives without asking", func() bool { return a.last().State == "done" })
+	same(t, f, filepath.Join(d[0], "in", "x.bin"))
+	// Restart: still paired.
+	a.Close()
+	a2 := boot(t, d[0], "A", 48901, 48902, 48903)
+	until(t, "still paired after a restart", func() bool { return a2.online(b) && b.online(a2) })
+
+	// Remove C while B is switched off. B must learn it later, and C must be shut out.
+	b.Close()
+	until(t, "B gone", func() bool { return !a2.online(b) })
+	a2.Remove(c.fp)
+	b2 := boot(t, d[1], "B", 48902, 48901, 48903)
+	until(t, "B learns the new key", func() bool { return b2.circleCopy().Key == a2.circleCopy().Key && len(b2.Devices()) == 1 })
+	time.Sleep(peerTTL + 5*time.Second)
+	if a2.online(c) || b2.online(c) {
+		t.Error("the removed device is still accepted")
+	}
+	if !a2.online(b2) || !b2.online(a2) {
+		t.Error("the remaining two lost each other")
+	}
+}
+
+func TestSayingNoPairsNothing(t *testing.T) {
+	a, b := boot(t, t.TempDir(), "A", 48911, 48912), boot(t, t.TempDir(), "B", 48912, 48911)
+	pairUp(t, a, b, true, false)
+	until(t, "both told", func() bool { return a.pairState().Stage == "error" && b.pairState().Stage == "error" })
+	if len(a.Devices())+len(b.Devices()) != 0 {
+		t.Error("paired anyway")
+	}
+	if a.circleCopy() != nil || b.circleCopy() != nil {
+		t.Error("kept a key")
+	}
+}
+
+func TestBothTapAtOnce(t *testing.T) {
+	a, b := boot(t, t.TempDir(), "A", 48916, 48917), boot(t, t.TempDir(), "B", 48917, 48916)
+	a.PairStart()
+	b.PairStart()
+	until(t, "found", func() bool { return len(a.pairState().Found) == 1 && len(b.pairState().Found) == 1 })
+	go a.PairPick(a.pairState().Found[0].ID)
+	b.PairPick(b.pairState().Found[0].ID)
+	until(t, "one conversation", func() bool {
+		x, y := a.pairState(), b.pairState()
+		return x.Stage == "code" && y.Stage == "code" && x.Code == y.Code
+	})
+	a.PairConfirm(true)
+	b.PairConfirm(true)
+	until(t, "paired", func() bool { return a.online(b) && b.online(a) })
+}
+
+// Somebody else on the Wi-Fi must learn nothing: no name, no id, no certificate.
+func TestStrangerSeesNothing(t *testing.T) {
+	spy, _ := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 48929})
+	defer spy.Close()
+	a, b := boot(t, t.TempDir(), "SecretName", 48921, 48922), boot(t, t.TempDir(), "B", 48922, 48921)
+	paired(t, a, b)
+	a.Engine.mu.Lock()
+	a.testTargets = append(a.testTargets, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 48929})
+	a.Engine.mu.Unlock()
+	buf := make([]byte, 4096)
+	seen := map[string]bool{}
+	size := 0
+	for i := 0; i < 3; i++ {
+		spy.SetReadDeadline(time.Now().Add(10 * time.Second))
+		n, err := spy.Read(buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(buf[:n], []byte("Secret")) || bytes.Contains(buf[:n], []byte(a.fp[:16])) || bytes.Contains(buf[:n], []byte("wifihole")) {
+			t.Error("readable announcement")
+		}
+		if size != 0 && n != size {
+			t.Error("size varies")
+		}
+		size = n
+		seen[string(buf[:16])] = true
+	}
+	if len(seen) != 3 {
+		t.Error("announcements repeat, so the device can be followed")
+	}
+	// An hour-old recording must not draw an answer.
+	old, _ := json.Marshal(beacon{"hello", b.fp, "B", "mac", 48922, time.Now().Add(-time.Hour).UnixMilli(), "x"})
+	spy.WriteToUDP(seal(a.circleCopy().Key, old), &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 48921})
+	a.Engine.mu.Lock()
+	a.testTargets = nil
+	a.Engine.mu.Unlock()
+	time.Sleep(300 * time.Millisecond)
+	for { // drop what was already on its way
+		spy.SetReadDeadline(time.Now().Add(1500 * time.Millisecond))
+		if _, from, err := spy.ReadFromUDP(buf); err != nil {
+			break
+		} else {
+			t.Log("late packet from", from)
+		}
+	}
+	// Knocking without the key gets a random question and then silence.
+	for _, kind := range []byte{gateMember, gatePair} {
+		c, err := net.Dial("tcp4", "127.0.0.1:48921")
+		if err != nil {
+			t.Fatal(err)
+		}
+		knock(c, kind, strings.Repeat("0", 64))
+		x := tls.Client(c, &tls.Config{InsecureSkipVerify: true})
+		c.SetDeadline(time.Now().Add(3 * time.Second))
+		if x.Handshake() == nil || len(x.ConnectionState().PeerCertificates) > 0 {
+			t.Error("showed its certificate to a stranger")
+		}
+		c.Close()
+	}
+}
+
+// Someone who copied a device's announcement must not receive its files.
+func TestImpostorGetsNothing(t *testing.T) {
+	a, b := boot(t, t.TempDir(), "A", 48931, 48932), boot(t, t.TempDir(), "B", 48932, 48931)
+	paired(t, a, b)
+	key := a.circleCopy().Key
+	fake := Peer{ID: strings.Repeat("ab", 32), Name: "Mum", Addr: "127.0.0.1", Port: 48932, key: key, seen: time.Now()}
+	if _, err := a.connect(fake, "sync"); err == nil || !strings.Contains(err.Error(), "different device") {
+		t.Error(err)
+	}
+}
+
+func TestBreakAndResume(t *testing.T) {
+	d := []string{t.TempDir(), t.TempDir()}
+	a, b := boot(t, d[0], "A", 48941, 48942), boot(t, d[1], "B", 48942, 48941)
+	paired(t, a, b)
+	big, small := file(t, "big.bin", 300<<20), file(t, "small.txt", 10)
+	var once sync.Once
+	b.onNews(func(x Transfer) {
+		if x.State == "active" && x.Done > 60<<20 {
+			once.Do(func() { // pull the plug on the connection
+				b.Engine.mu.Lock()
+				for _, l := range b.live {
+					go l.conn.(*tls.Conn).NetConn().Close()
+				}
+				b.Engine.mu.Unlock()
+			})
+		}
+	})
+	if _, err := a.Send(b.fp, []string{small, big}); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "finished by itself", func() bool { return a.last().State == "done" && b.last().State == "done" })
+	if x := a.last(); x.Resumed < 50<<20 {
+		t.Error("started over instead of continuing", x.Resumed)
+	}
+	paused := false
+	a.mu.Lock()
+	for _, n := range a.news {
+		paused = paused || n.State == "paused"
+	}
+	a.mu.Unlock()
+	if !paused {
+		t.Error("never showed that it was paused")
+	}
+	same(t, big, filepath.Join(d[1], "in", "big.bin"))
+	same(t, small, filepath.Join(d[1], "in", "small.txt"))
+	if l, _ := os.ReadDir(filepath.Join(d[1], "in")); len(l) != 2 {
+		t.Error("left something behind", l)
+	}
+}
+
+func TestRetryAfterRestartOfReceiver(t *testing.T) {
+	d := []string{t.TempDir(), t.TempDir()}
+	a, b := boot(t, d[0], "A", 48951, 48952), boot(t, d[1], "B", 48952, 48951)
+	paired(t, a, b)
+	a.Engine.mu.Lock()
+	a.comeBack = 2 * time.Second
+	a.Engine.mu.Unlock()
+	big := file(t, "big.bin", 300<<20)
+	var once sync.Once
+	b.onNews(func(x Transfer) {
+		if x.State == "active" && x.Done > 60<<20 {
+			once.Do(func() { go b.Close() })
+		}
+	})
+	id, err := a.Send(b.fp, []string{big})
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := sha256.Sum256(random(32))
-	writeMsg(conn, message{V: 1, Name: "x", Commit: hex.EncodeToString(h[:]), Files: []fileInfo{{"a", 1}}})
-	if m, err := readMsg(conn, 4096); err != nil || len(m.Nonce) != 64 {
-		t.Fatal(err, m)
+	until(t, "gives up", func() bool { return a.last().State == "failed" })
+	if !strings.Contains(a.last().Error, "didn't come back") {
+		t.Error(a.last().Error)
 	}
-	writeMsg(conn, message{Nonce: hex.EncodeToString(random(32))})
-	if _, err := readMsg(conn, 4096); err == nil {
-		t.Error("connection stayed open")
-	}
-	select {
-	case <-asked:
-		t.Error("the user was asked")
-	case <-time.After(200 * time.Millisecond):
-	}
-	_ = e
-}
-
-// Someone announcing another device's identity must not receive the file.
-func TestImpostorGetsNothing(t *testing.T) {
-	out := make(chan Transfer, 20)
-	a := start(t, 48811, 48813, Events{Transfer: func(x Transfer) { out <- x }})
-	start(t, 48813, 48811, Events{})
-	a.mu.Lock()
-	a.peers["f00d"] = &Peer{ID: "f00d", Name: "Mum", Addr: "127.0.0.1", Port: 48813, seen: time.Now()}
-	a.mu.Unlock()
-	f := filepath.Join(t.TempDir(), "s.txt")
-	os.WriteFile(f, []byte("secret"), 0o600)
-	if _, err := a.Send("f00d", []string{f}); err != nil {
+	b2 := boot(t, d[1], "B", 48952, 48951)
+	until(t, "back", func() bool { return a.online(b2) })
+	if err := a.Retry(id); err != nil {
 		t.Fatal(err)
 	}
-	for x := range out {
-		if x.Finished() {
-			if x.State != "failed" || x.Done != 0 || !strings.Contains(x.Error, "different device") {
-				t.Errorf("%+v", x)
-			}
-			return
-		}
+	until(t, "done", func() bool { return a.last().State == "done" && b2.last().State == "done" })
+	if a.last().Resumed == 0 {
+		t.Error("started over")
 	}
+	same(t, big, filepath.Join(d[1], "in", "big.bin"))
 }
 
-// Connections that skip TLS or don't identify themselves are dropped.
-func TestAnonymousIsRefused(t *testing.T) {
-	start(t, 48821, 48822, Events{Transfer: func(Transfer) { t.Error("asked") }})
-	conn, err := tls.Dial("tcp4", "127.0.0.1:48821", &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS13})
-	if err == nil {
-		writeMsg(conn, message{V: 1, Files: []fileInfo{{"a", 1}}})
-		if _, err = readMsg(conn, 4096); err == nil {
-			t.Error("accepted without a certificate")
+func TestReasons(t *testing.T) {
+	d := []string{t.TempDir(), t.TempDir()}
+	a, b := boot(t, d[0], "A", 48961, 48962), boot(t, d[1], "B", 48962, 48961)
+	paired(t, a, b)
+	big := file(t, "big.bin", 400<<20)
+	send := func() string {
+		id, err := a.Send(b.fp, []string{big})
+		if err != nil {
+			t.Fatal(err)
 		}
+		return id
 	}
-}
-
-func TestCancelMidway(t *testing.T) {
-	var a, b *Engine
-	done := make(chan Transfer, 5)
-	b = start(t, 48831, 48832, Events{Transfer: func(x Transfer) {
-		if x.State == "waiting" {
-			go b.Answer(x.ID, true, false)
-		}
-		if x.State == "active" && x.Done > 0 {
-			go b.Cancel(x.ID)
-		}
-	}})
-	a = start(t, 48832, 48831, Events{Transfer: func(x Transfer) {
-		if x.Finished() {
-			done <- x
-		}
-	}})
-	for i := 0; len(a.Peers()) == 0 && i < 100; i++ {
-		time.Sleep(50 * time.Millisecond)
-	}
-	f := filepath.Join(t.TempDir(), "big")
-	os.WriteFile(f, nil, 0o600)
-	os.Truncate(f, 4<<30)
-	if _, err := a.Send(b.fp, []string{f}); err != nil {
-		t.Fatal(err)
-	}
-	if x := <-done; x.State != "failed" {
+	// Not enough room: said before anything is sent.
+	b.space(100e6)
+	id := send()
+	until(t, "space", func() bool { return a.last().State == "failed" })
+	if x := a.last(); !strings.Contains(x.Error, "B is short of storage. Free up 369 MB") || x.Done != 0 {
 		t.Errorf("%+v", x)
 	}
+	b.space(0)
+	// Cancelled by the receiver.
+	b.onNews(func(x Transfer) {
+		if x.State == "active" && x.Done > 5<<20 {
+			b.Cancel(x.ID)
+		}
+	})
+	a.Retry(id)
+	until(t, "receiver cancels", func() bool { return a.last().State == "stopped" })
+	if x := a.last(); x.Error != "B cancelled it." {
+		t.Error(x.Error)
+	}
+	b.onNews(nil)
+	// Cancelled by the sender.
+	a.onNews(func(x Transfer) {
+		if x.State == "active" && x.Done > 5<<20 {
+			a.Cancel(x.ID)
+		}
+	})
+	send()
+	until(t, "sender cancels", func() bool { return b.last().State == "stopped" && b.last().Error == "A cancelled it." })
+	a.onNews(nil)
 	time.Sleep(300 * time.Millisecond)
-	if l, _ := os.ReadDir(b.Settings().Folder); len(l) != 0 {
-		t.Error("left a partial file behind")
+	if l, _ := os.ReadDir(filepath.Join(d[1], "in")); len(l) != 0 {
+		t.Error("cancelled files left behind", l)
+	}
+	// The file changes on the way.
+	b.onNews(func(x Transfer) {
+		if x.State == "active" && x.Done > 5<<20 && x.Done < 50<<20 {
+			os.Truncate(big, 6<<20)
+		}
+	})
+	send()
+	until(t, "changed", func() bool { return a.last().State == "failed" && b.last().State == "failed" })
+	if !strings.Contains(a.last().Error, "changed while it was being sent") || !strings.Contains(b.last().Error, "changed on A") {
+		t.Error(a.last().Error, b.last().Error)
+	}
+	// Disk trouble half way.
+	os.RemoveAll(filepath.Join(d[1], "in"))
+	os.WriteFile(filepath.Join(d[1], "in"), nil, 0o600)
+	b.onNews(nil)
+	send()
+	until(t, "storage", func() bool { return a.last().State == "failed" && strings.Contains(a.last().Error, "couldn't save") })
+}
+
+func TestStaysListedWithoutBroadcast(t *testing.T) {
+	a, b := boot(t, t.TempDir(), "A", 48971, 48972), boot(t, t.TempDir(), "B", 48972, 48971)
+	paired(t, a, b)
+	for _, x := range []*box{a, b} {
+		x.Engine.mu.Lock()
+		x.testTargets = nil
+		x.Engine.mu.Unlock()
+	}
+	time.Sleep(peerTTL + 2*time.Second)
+	if !a.online(b) || !b.online(a) {
+		t.Error("lost each other")
 	}
 }
 
-// A device found by the wide search must stay listed even if it never hears a broadcast.
-func TestStaysListedWithoutBroadcast(t *testing.T) {
-	a := start(t, 48841, 48842, Events{})
-	b := start(t, 48842, 48841, Events{})
-	for i := 0; (len(a.Peers()) == 0 || len(b.Peers()) == 0) && i < 100; i++ {
-		time.Sleep(50 * time.Millisecond)
+func TestCircleMerge(t *testing.T) {
+	k := func(c string) string { return strings.Repeat(c, 64) }
+	m := func(l ...string) map[string]Member {
+		r := map[string]Member{}
+		for _, x := range l {
+			r[k(x)] = Member{x, "mac"}
+		}
+		return r
 	}
-	a.mu.Lock()
-	a.testTargets = nil
-	a.mu.Unlock()
-	b.mu.Lock()
-	b.testTargets = nil
-	b.mu.Unlock()
-	time.Sleep(peerTTL + 2*time.Second)
-	if len(a.Peers()) != 1 || len(b.Peers()) != 1 {
-		t.Error("lost each other")
+	x := &Circle{Epoch: 2, Key: k("1"), Members: m("a", "b"), Removed: []string{k("c")}, Old: []string{k("0")}}
+	y := &Circle{Epoch: 2, Key: k("2"), Members: m("a", "b", "c", "d"), Removed: []string{k("d")}, Old: []string{k("0")}}
+	p, q := x.copy(), y.copy()
+	p.merge(y)
+	q.merge(x)
+	if p.digest() != q.digest() || len(p.Members) != 2 || p.Key != k("2") || !has(p.Old, k("1")) || !has(q.Old, k("1")) {
+		t.Errorf("%+v\n%+v", p, q)
 	}
+	if _, err := hex.DecodeString(p.Key); err != nil {
+		t.Error(err)
+	}
+	_ = io.EOF
 }
