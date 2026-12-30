@@ -17,11 +17,14 @@ shot() { adb exec-out screencap -p > out/screen-android-$1.png; }
 check() { if [ "$1" = 0 ]; then echo "PHONE PASS $2"; else echo "PHONE FAIL $2"; F=1; fi; }
 W() { /tmp/whtest $D Desktop 47810 47999 "$@"; }
 adb shell settings put global device_name Pixel; adb logcat -c
-adb shell am start -W -n $P/.MainActivity; sleep 5; shot 1first
+adb shell am start -W -n $P/.MainActivity; sleep 12; shot 1first
 W pair > out/pair.log 2>&1 & X=$!
-tap "Pair a device"; sleep 3; shot 2looking; tap "Desktop"; check $? "finds the computer"
+for i in 1 2 3 4; do tap "Pair a device"; sleep 3; dump | grep -q 'text="Cancel"' && break; done
+shot 2looking; tap "Desktop"; check $? "finds the computer"
 sleep 2; shot 3code; tap "Yes, pair"; check $? "shows the number"
-wait $X; check $? "pairs once"; sleep 1; shot 4paired; tap "Done"
+wait $X; check $? "pairs once"; sleep 1; shot 4paired
+if [ $F = 1 ]; then cat out/pair.log; dump | grep -oP 'text="\K[^"]+' ; exit 1; fi # nothing else can work
+tap "Done"
 W run > out/d.log 2>&1 & X=$!
 sleep 6; shot 5home
 adb shell "am start -n $P/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'hello from the phone'"; sleep 2; tap "Send to Desktop"; sleep 4
