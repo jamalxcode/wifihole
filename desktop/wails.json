@@ -1,0 +1,9 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Wifihole",
+  "outputfilename": "Wifihole",
+  "frontend:install": "",
+  "frontend:build": "",
+  "author": { "name": "Jamal Faisal Almutawa" },
+  "info": { "companyName": "sala.company", "productName": "Wifihole", "productVersion": "1.0.0", "comments": "Send files to devices on the same Wi-Fi" }
+}

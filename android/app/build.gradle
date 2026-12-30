@@ -1,0 +1,26 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'company.sala.wifihole'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'company.sala.wifihole'
+        minSdk 29
+        targetSdk 34
+        versionCode 1
+        versionName '1.0.0'
+    }
+    signingConfigs {
+        release {
+            // The real key is never in this repo. Without WIFIHOLE_KEY, make a throwaway key first (see README).
+            storeFile file(System.getenv('WIFIHOLE_KEY') ?: '../signing/test.p12')
+            storeType 'PKCS12'
+            storePassword System.getenv('WIFIHOLE_KEY_PASS') ?: 'testing'
+            keyAlias 'wifihole'
+            keyPassword System.getenv('WIFIHOLE_KEY_PASS') ?: 'testing'
+        }
+    }
+    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.release } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_11; targetCompatibility JavaVersion.VERSION_11 }
+    lint { abortOnError true; checkReleaseBuilds true; disable 'OldTargetApi', 'GradleDependency', 'HardcodedText', 'SetTextI18n' }
+}

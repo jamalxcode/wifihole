@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="paper">#1A2354</color>
+    <color name="sheet">#26316C</color>
+    <color name="ink">#EEF1FF</color>
+    <color name="soft">#B3BDE8</color>
+    <color name="line">#5C6BB8</color>
+    <color name="rule">#3A478C</color>
+    <color name="pull">#FF6F9F</color>
+    <color name="good">#6FE0B4</color>
+    <color name="well">#BECBFF</color>
+</resources>

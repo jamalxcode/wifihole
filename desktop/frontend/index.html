@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:">
+<title>Wifihole</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="me">
+    <b id="name" dir="auto"></b>
+    <span id="seen"></span>
+  </div>
+  <button id="again" class="quiet">Search again</button>
+  <button id="settings" class="quiet">Settings</button>
+</header>
+<p id="notice" role="status" hidden></p>
+<main id="space">
+  <canvas id="well" aria-hidden="true"></canvas>
+  <div id="ring"></div>
+  <div id="hint"></div>
+</main>
+<div id="staged" hidden><span></span><button class="quiet" id="unstage">Clear</button></div>
+<section id="log" aria-label="Transfers"></section>
+
+<dialog id="ask" aria-labelledby="askWho">
+  <h2 id="askWho" dir="auto" tabindex="-1"></h2>
+  <p id="askWhat"></p>
+  <ul id="askList"></ul>
+  <div class="code"><strong id="askCode"></strong><span>The sender's screen should show this same number.</span></div>
+  <label class="check"><input type="checkbox" id="askAlways"> <span>Always accept from this device</span></label>
+  <div class="row"><button id="no">Decline</button><button id="yes" class="main">Accept</button></div>
+</dialog>
+
+<dialog id="pick" aria-labelledby="pickWho">
+  <h2 id="pickWho" dir="auto"></h2>
+  <p>You can also drop files on a device in the main window.</p>
+  <div class="stack"><button id="pickFiles" class="main">Choose files</button><button id="pickFolder">Choose a folder</button><button class="quiet close">Close</button></div>
+</dialog>
+
+<dialog id="prefs" aria-labelledby="prefsTitle">
+  <h2 id="prefsTitle">Settings</h2>
+  <label class="field"><span>Name other devices see</span><input id="prefName" maxlength="40" dir="auto" autocomplete="off" spellcheck="false"></label>
+  <label class="check"><input type="checkbox" id="prefVisible"> <span>Visible to devices on this Wi-Fi<small>When off, nobody can find this computer or send to it.</small></span></label>
+  <div class="field"><span>Received files go to</span><div class="folder"><output id="prefFolder" dir="auto"></output><button id="prefChange">Change</button></div></div>
+  <div class="field" id="trustBox"><span>Always accepted without asking</span><ul id="trust"></ul></div>
+  <div class="row"><button class="main close">Done</button></div>
+</dialog>
+<script src="app.js"></script>
+</body>
+</html>
