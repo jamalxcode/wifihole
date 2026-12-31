@@ -3,7 +3,8 @@
 #   build/build.sh            everything this computer can build
 #   build/build.sh mac        only one: mac, windows or android
 #   build/build.sh dev        opens the app and updates it while you edit
-#   build/build.sh test       runs the engine tests
+#   build/build.sh test       checks the code and runs all tests; what hasn't changed is remembered
+#   build/build.sh check      shows the versions of the tools
 set -e
 . "$(dirname "$0")/common.sh"
 need_go
@@ -50,12 +51,23 @@ case "${1:-all}" in
   windows) windows ;;
   android) android ;;
   dev) tools; wails_ dev; exit ;;
-  test) cd "$ROOT/desktop" && exec go test -race ./core ;;
+  test)
+    say "Testing on $(uname -s) $(uname -m)"; cd "$ROOT/desktop"
+    go vet . ./core ./update ./mobile ./cmd/... && GOOS=windows CGO_ENABLED=0 go vet . ./core && go test -parallel 16 . ./core ./update || fail "The tests didn't pass."
+    say "All tests passed in $((SECONDS - T)) seconds"; exit ;;
+  check)
+    sw_vers 2>/dev/null; uname -sm; go version; "$(go env GOPATH)/bin/wails" version; xcrun swiftc --version 2>&1 | head -1; xcrun clang --version | head -1
+    ls "$HOME/Library/Android/sdk/ndk" "$HOME/Library/Android/sdk/platforms" "$HOME/Library/Android/sdk/build-tools" 2>/dev/null
+    for j in "/Applications/Android Studio.app/Contents/jbr/Contents/Home" /opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home; do [ -x "$j/bin/java" ] && "$j/bin/java" -version 2>&1 | head -1; done
+    ls "$HOME/Library/Android/sdk/platform-tools/adb" 2>/dev/null; du -sh "$(go env GOCACHE)" "$HOME/.gradle" 2>/dev/null; exit ;;
   all)
+    # The phone app shares nothing with the other two, so it is built at the same time.
+    A="$(mktemp)"; (android) > "$A" 2>&1 & P=$!
     [ "$(uname)" != Darwin ] || mac
     windows
-    android || say "The Android app wasn't built. The reason is just above." ;;
-  *) fail "Choose mac, windows, android, dev or test." ;;
+    OK=0; wait $P || OK=1; cat "$A"; rm -f "$A"
+    [ $OK = 0 ] || fail "The Android app wasn't built. The reason is just above." ;;
+  *) fail "Choose mac, windows, android, dev, test or check." ;;
 esac
 if [ "${1:-all}" = all ] && [ -f "$ROOT/private/update.key" ]; then
   # The key for updates exists only on this computer, so the signing happens here too.
