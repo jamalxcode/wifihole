@@ -74,6 +74,8 @@ The details are in [PROTOCOL.md](PROTOCOL.md). It hasn't had an independent secu
 
 On a Mac, double-click **Build Wifihole.command**. It builds the Mac app and installs it, then the Windows and Android apps, and puts all three in `dist/`. The first time it fetches the tools it needs. After that, Mac and Windows take well under a minute.
 
+**Automatic builds.command** switches on a small helper that builds whenever `build/request` gets new text, for working on the code without being at the Mac. Double-click it again to remove the helper.
+
 From a terminal:
 
 ```

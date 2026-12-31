@@ -24,9 +24,11 @@ mac() {
   codesign --force --deep --sign - "$app"
   ditto -c -k --keepParent "$app" "$OUT/Wifihole-mac.zip"
   if [ -z "$NO_INSTALL" ]; then
-    osascript -e 'tell application id "company.sala.wifihole" to quit' >/dev/null 2>&1 || true
+    # On its own the build can't ask an app to quit (macOS wants a click for that), so it stops it. A transfer continues later.
+    if [ -n "$AUTO" ]; then pkill -x Wifihole || true
+    else osascript -e 'tell application id "company.sala.wifihole" to quit' >/dev/null 2>&1 || true; fi
     for i in 1 2 3 4 5; do pgrep -x Wifihole >/dev/null || break; sleep 1; done
-    ditto "$app" /Applications/Wifihole.app && open /Applications/Wifihole.app && say "Installed in Applications and opened"
+    ditto "$app" /Applications/Wifihole.app && open ${AUTO:+-g} /Applications/Wifihole.app && say "Installed in Applications and opened" || say "Built, but not installed in Applications. The new app is in dist."
   fi
 }
 windows() {
