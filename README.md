@@ -12,7 +12,7 @@ Sends files between your own Mac, Windows and Android devices on the same Wi-Fi.
 | **Mac** macOS 13 or later, Apple silicon and Intel | [Wifihole-mac.zip](https://github.com/jamalxcode/wifihole/raw/downloads/Wifihole-mac.zip) |
 | **Windows** 10 or 11 | [Wifihole-windows.exe](https://github.com/jamalxcode/wifihole/raw/downloads/Wifihole-windows.exe) |
 
-Version 2.4.0. Version 1 can't talk to version 2, so update every device. Checksums are on the [downloads branch](https://github.com/jamalxcode/wifihole/tree/downloads).
+Version 2.5.0. Version 1 can't talk to version 2, so update every device. Checksums are on the [downloads branch](https://github.com/jamalxcode/wifihole/tree/downloads).
 
 The apps aren't signed with Apple or Microsoft, so the first launch shows a warning:
 
@@ -33,7 +33,7 @@ Other ways to send:
 - **Mac and Windows:** drop files on a device, paste what you copied (files, a screenshot, text), or right-click a file and choose **Send with Wifihole**.
 - **Android:** share to Wifihole from any app, or press Paste.
 
-A third device only needs pairing with one of the others, and the rest learn about it.
+A third device only needs pairing with one of the others. The rest learn about it and ask you once whether it's yours.
 
 ## What it does
 
@@ -54,6 +54,10 @@ A third device only needs pairing with one of the others, and the rest learn abo
 - Anything outside your own network is refused, including over a VPN or mobile data.
 - While pairing, a device says only what kind it is, such as "Mac". Its name follows once the connection is encrypted.
 - The small pictures exist only in memory. What you paste on a computer waits in a temporary file, which goes when you quit.
+- **You approve every device.** One that another device brought in can't send or receive until you say yes, so a stolen phone can't let in a friend. Removing a device also removes whatever it brought and nobody approved.
+- **Keys are protected on each device:** by the secure hardware on Android and by your login on Windows. On a Mac they are in a file that only you can read, so turn on FileVault. They stay on that device's own disk, out of cloud backups, Time Machine and Windows roaming profiles.
+- **Received files are readable by your account only**, also in a shared folder.
+- **Optional lock on Android**, with your fingerprint, face or phone PIN.
 - **The internet is used for one thing only:** when you press **Check for updates**, the app asks GitHub for the newest version. It never checks by itself. GitHub sees your internet address, as with any website, and nothing about you or your devices. The app only accepts an update signed with the owner's key.
 - Android notifications name neither the file nor the device.
 - The Android app asks for no permissions unless you turn on receiving in the background or install an update.

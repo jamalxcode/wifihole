@@ -23,6 +23,17 @@ type Circle struct {
 	Old     []string          `json:"old,omitempty"` // earlier keys, to reach devices that were off when one was removed
 	Members map[string]Member `json:"members"`       // by fingerprint, this device included
 	Removed []string          `json:"removed,omitempty"`
+
+	// Unsure holds the devices that another one brought in and that nobody has approved on
+	// this one yet, with who brought them ("" if unknown). It is a private matter of each
+	// device: it is never sent, and what others say about it doesn't count.
+	Unsure map[string]string `json:"-"`
+}
+
+// stored is how the circle is kept on this device.
+type stored struct {
+	*Circle
+	Unsure map[string]string `json:"unsure,omitempty"`
 }
 
 type Member struct {
@@ -41,6 +52,10 @@ func (c *Circle) copy() *Circle {
 	for k, v := range c.Members {
 		n.Members[k] = v
 	}
+	n.Unsure = map[string]string{}
+	for k, v := range c.Unsure {
+		n.Unsure[k] = v
+	}
 	return &n
 }
 
@@ -48,6 +63,24 @@ func (c *Circle) has(fp string) bool { _, ok := c.Members[fp]; return ok }
 
 // paired says whether there is anybody else in it.
 func (c *Circle) paired() bool { return c != nil && len(c.Members) > 1 }
+
+// sure says whether a device is one of mine and approved here.
+func (c *Circle) sure(fp string) bool {
+	if c == nil || !c.has(fp) {
+		return false
+	}
+	_, ask := c.Unsure[fp]
+	return !ask
+}
+
+// ask puts a device on the list, but lets nothing in or out until the person approves it.
+func (c *Circle) ask(fp string, m Member, by string) {
+	c.Members[fp] = m
+	if c.Unsure == nil {
+		c.Unsure = map[string]string{}
+	}
+	c.Unsure[fp] = by
+}
 
 func (c *Circle) gone(fp string) bool { return has(c.Removed, fp) }
 
@@ -95,7 +128,7 @@ func (c *Circle) valid() bool {
 }
 
 // merge combines what two devices know. The newer key wins; a removal always wins.
-func (c *Circle) merge(o *Circle) bool {
+func (c *Circle) merge(o *Circle, by string) bool {
 	before := c.digest()
 	if o.Epoch > c.Epoch || o.Epoch == c.Epoch && o.Key > c.Key {
 		old := c.Key
@@ -114,11 +147,14 @@ func (c *Circle) merge(o *Circle) bool {
 	}
 	for k, m := range o.Members {
 		if _, ok := c.Members[k]; !ok && len(k) == 64 {
-			c.Members[k] = Member{shortName(m.Name), osLabel(m.OS), kindLabel(m.Kind)}
+			c.ask(k, Member{shortName(m.Name), osLabel(m.OS), kindLabel(m.Kind)}, by)
+		} else if who, ask := c.Unsure[k]; ask && who == "" {
+			c.Unsure[k] = by
 		}
 	}
 	for _, r := range c.Removed {
 		delete(c.Members, r)
+		delete(c.Unsure, r)
 	}
 	return before != c.digest()
 }
@@ -154,15 +190,17 @@ func unseal(key string, p []byte) ([]byte, error) {
 	return g.Open(nil, p[:12], p[12:], nil)
 }
 
-func loadCircle(dir string) *Circle {
-	b, err := os.ReadFile(filepath.Join(dir, "devices.json"))
+func loadCircle(dir string, v Vault) *Circle {
+	b, err := readSecret(filepath.Join(dir, "devices.json"), v)
 	if err != nil {
 		return nil
 	}
 	var c Circle
-	if json.Unmarshal(b, &c) != nil || !c.valid() {
+	s := stored{Circle: &c}
+	if json.Unmarshal(b, &s) != nil || !c.valid() {
 		return nil
 	}
+	c.Unsure = s.Unsure
 	if c.Members == nil {
 		c.Members = map[string]Member{}
 	}
@@ -176,11 +214,11 @@ func (e *Engine) saveCircle() error {
 		_ = os.Remove(p)
 		return nil
 	}
-	b, err := json.MarshalIndent(e.circle, "", " ")
+	b, err := json.MarshalIndent(stored{e.circle, e.circle.Unsure}, "", " ")
 	if err != nil {
 		return err
 	}
-	return writeAtomic(p, b)
+	return writeSecret(p, b, e.vault)
 }
 
 func (e *Engine) circleCopy() *Circle {
@@ -193,7 +231,7 @@ func (e *Engine) circleCopy() *Circle {
 }
 
 // absorb takes in what another of my devices knows.
-func (e *Engine) absorb(o *Circle) {
+func (e *Engine) absorb(o *Circle, by string) {
 	if !o.valid() {
 		return
 	}
@@ -202,7 +240,11 @@ func (e *Engine) absorb(o *Circle) {
 		e.mu.Unlock()
 		return
 	}
-	changed := e.circle.merge(o)
+	if !e.circle.sure(by) {
+		e.mu.Unlock()
+		return
+	}
+	changed := e.circle.merge(o, by)
 	out := e.circle.gone(e.fp)
 	if changed && !out {
 		_ = e.saveCircle()
@@ -219,24 +261,45 @@ func (e *Engine) absorb(o *Circle) {
 
 // admit decides whether the device at the other end of a connection is one of mine.
 // proof ties the key to both certificates, so it is useless on any other connection.
-func (e *Engine) admit(fp, key string, m message, role, client, server string) bool {
+func (e *Engine) admit(fp, key string, m message, role, client, server string) (no string) {
 	if !hmac.Equal([]byte(m.Proof), []byte(hex.EncodeToString(derive(key, "member", role, client, server)))) {
-		return false
+		return "unpaired"
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.circle == nil || e.circle.gone(fp) {
-		return false
+		return "unpaired"
 	}
-	if _, ok := e.circle.Members[fp]; ok {
-		return true
+	if e.circle.sure(fp) {
+		return ""
 	}
-	if key != e.circle.Key { // a key that was retired can't bring in new devices
-		return false
+	if !e.circle.has(fp) {
+		if key != e.circle.Key { // a key that was retired can't bring in new devices
+			return "unpaired"
+		}
+		e.circle.ask(fp, Member{shortName(m.Name), osLabel(m.OS), kindLabel(m.Kind)}, "")
+		_ = e.saveCircle()
+		defer func() { go e.sendDevices() }()
 	}
-	e.circle.Members[fp] = Member{shortName(m.Name), osLabel(m.OS), kindLabel(m.Kind)}
-	_ = e.saveCircle()
-	return true
+	return "unapproved"
+}
+
+// Approve lets in a device that another one of mine brought along.
+func (e *Engine) Approve(fp string) error {
+	e.mu.Lock()
+	if e.circle == nil || !e.circle.has(fp) || e.circle.sure(fp) {
+		e.mu.Unlock()
+		return nil
+	}
+	delete(e.circle.Unsure, fp)
+	err := e.saveCircle()
+	p := e.peers[fp]
+	e.mu.Unlock()
+	e.sendDevices()
+	if p != nil {
+		go e.syncWith(*p)
+	}
+	return err
 }
 
 // Remove drops a device and changes the key, so even a stolen device can't get back in.
@@ -260,15 +323,26 @@ func (e *Engine) Remove(fp string) error {
 	e.circle.Epoch++
 	e.circle.Key = hex.EncodeToString(random(32))
 	e.circle.remember(old)
-	delete(e.circle.Members, fp)
-	if !has(e.circle.Removed, fp) {
-		e.circle.Removed = append(e.circle.Removed, fp)
+	out := []string{fp}
+	for k, by := range e.circle.Unsure { // whatever it brought in goes with it
+		if by == fp && k != fp {
+			out = append(out, k)
+		}
 	}
-	delete(e.peers, fp)
+	for _, k := range out {
+		delete(e.circle.Members, k)
+		delete(e.circle.Unsure, k)
+		if !has(e.circle.Removed, k) {
+			e.circle.Removed = append(e.circle.Removed, k)
+		}
+		delete(e.peers, k)
+	}
 	err := e.saveCircle()
 	var tell []Peer
 	for _, p := range e.peers {
-		tell = append(tell, *p)
+		if e.circle.sure(p.ID) {
+			tell = append(tell, *p)
+		}
 	}
 	e.mu.Unlock()
 	e.sendDevices()
@@ -282,7 +356,7 @@ func (e *Engine) Remove(fp string) error {
 func (e *Engine) Leave() error {
 	_ = os.Remove(filepath.Join(e.dir, "identity.pem"))
 	_ = os.Remove(filepath.Join(e.dir, "identity.txt"))
-	c, err := loadIdentity(e.dir)
+	c, err := loadIdentity(e.dir, e.vault)
 	if err != nil {
 		return err
 	}

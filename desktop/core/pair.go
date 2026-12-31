@@ -155,7 +155,7 @@ func (e *Engine) pairShow(p *pairing, f func(*PairState)) {
 	}
 	p.state.Found = []Device{}
 	for id, x := range p.found {
-		p.state.Found = append(p.state.Found, Device{id, x.Name, x.OS, "", true})
+		p.state.Found = append(p.state.Found, Device{ID: id, Name: x.Name, OS: x.OS, Online: true})
 	}
 	sort.Slice(p.state.Found, func(i, j int) bool { return p.state.Found[i].Name < p.state.Found[j].Name })
 	s := p.state

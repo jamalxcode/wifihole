@@ -36,13 +36,19 @@ type Wifihole struct {
 
 func text(v any) string { b, _ := json.Marshal(v); return string(b) }
 
-func NewWifihole(dir, name, kind string, p Phone, ev Events) (*Wifihole, error) {
-	e, err := core.New(dir, core.Events{
+// Vault is Android's Keystore. See core.Vault.
+type Vault interface {
+	Seal(b []byte) ([]byte, error)
+	Open(b []byte) ([]byte, error)
+}
+
+func NewWifihole(dir, name, kind string, p Phone, v Vault, ev Events) (*Wifihole, error) {
+	e, err := core.NewSafe(dir, core.Events{
 		Devices:  func(d []core.Device) { ev.Devices(text(d)) },
 		Transfer: func(t core.Transfer) { ev.Transfer(text(t)) },
 		Pair:     func(p core.PairState) { ev.Pair(text(p)) },
 		Notice:   ev.Notice,
-	})
+	}, v)
 	if err != nil {
 		return nil, err
 	}
@@ -67,6 +73,7 @@ func (w *Wifihole) PairStart()              { w.e.PairStart() }
 func (w *Wifihole) PairStop()               { w.e.PairStop() }
 func (w *Wifihole) PairPick(id string)      { w.e.PairPick(id) }
 func (w *Wifihole) PairConfirm(yes bool)    { w.e.PairConfirm(yes) }
+func (w *Wifihole) Approve(id string) error { return w.e.Approve(id) }
 func (w *Wifihole) Remove(id string) error  { return w.e.Remove(id) }
 func (w *Wifihole) ForgetAll() error        { return w.e.Leave() }
 

@@ -26,7 +26,7 @@ Version 1 was built for strangers in the same room, so it had to ask every time.
 
 - **No Accept button.** Being paired is the permission.
 - **No visible or hidden switch.** Nobody else can see the device at all.
-- **Pair with one, get them all.** A new phone pairs with the Mac, and the PC learns about it from the Mac.
+- **Pair with one, then just say yes.** A new phone pairs with the Mac. The PC learns about it from the Mac and asks once. Until 2.4 it didn't ask, which would have let a stolen device bring in others.
 - **Losing a device is covered.** Remove it on any other device and the shared key changes, so the lost one is locked out. A device that was off at the time locks it out as soon as it next meets one of the others.
 
 ## Principles

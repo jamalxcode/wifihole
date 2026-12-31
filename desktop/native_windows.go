@@ -88,6 +88,8 @@ func clipFiles() []string {
 	return l
 }
 
+func onlyHere(string) {} // Windows ties the keys to this computer and user
+
 func system() string { return "windows" }
 
 // install puts the new app where this one is, and starts it. Windows lets a running program

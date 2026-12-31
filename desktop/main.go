@@ -126,9 +126,10 @@ func (a *App) start(ctx context.Context) {
 	a.mu.Lock()
 	a.ctx = ctx
 	a.mu.Unlock()
-	base, err := os.UserConfigDir()
+	dir, err := keyDir()
 	if err == nil {
-		a.eng, err = core.New(filepath.Join(base, title), core.Events{
+		go onlyHere(dir)
+		a.eng, err = core.New(dir, core.Events{
 			Devices:  func(d []core.Device) { runtime.EventsEmit(ctx, "devices", d) },
 			Notice:   func(s string) { runtime.EventsEmit(ctx, "notice", s) },
 			Pair:     func(p core.PairState) { runtime.EventsEmit(ctx, "pair", p) },
@@ -150,6 +151,46 @@ func (a *App) start(ctx context.Context) {
 	if loginGet() {
 		_ = loginSet(true) // the app may have been moved since
 	}
+}
+
+// keyDir is where this device's keys and settings are: on this computer's own disk.
+func keyDir() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil || goruntime.GOOS != "windows" {
+		return filepath.Join(base, title), err
+	}
+	// On Windows that folder can travel to a company's server with a roaming profile. This one can't.
+	local, err := os.UserCacheDir()
+	if err != nil {
+		return "", err
+	}
+	return settle(filepath.Join(base, title), filepath.Join(local, title)), nil
+}
+
+// settle moves the folder of an older version to its new place, and returns the one to use.
+func settle(old, now string) string {
+	if _, err := os.Stat(filepath.Join(now, "identity.pem")); err == nil {
+		return now
+	}
+	if _, err := os.Stat(filepath.Join(old, "identity.pem")); err != nil {
+		return now
+	}
+	if _, err := os.Stat(now); err == nil { // something else is there: move only our files
+		if os.MkdirAll(now, 0o700) != nil {
+			return old
+		}
+		for _, f := range []string{"settings.json", "devices.json", "identity.pem"} { // the identity last: it marks the move as done
+			if err := os.Rename(filepath.Join(old, f), filepath.Join(now, f)); err != nil && !os.IsNotExist(err) {
+				return old
+			}
+		}
+		_ = os.Remove(old)
+		return now
+	}
+	if os.Rename(old, now) != nil {
+		return old
+	}
+	return now
 }
 
 // mayClose asks first if a transfer would be cut short.
@@ -307,6 +348,13 @@ func (a *App) PairConfirm(yes bool) {
 	}
 }
 
+func (a *App) Approve(id string) error {
+	if err := a.ready(); err != nil {
+		return err
+	}
+	return a.eng.Approve(id)
+}
+
 func (a *App) Remove(id string) error {
 	if err := a.ready(); err != nil {
 		return err
@@ -373,7 +421,7 @@ func (a *App) Show(id string) {
 	p := a.last[id].Paths
 	a.mu.Unlock()
 	folder := a.eng.Settings().Folder
-	_ = os.MkdirAll(folder, 0o755)
+	_ = os.MkdirAll(folder, 0o700)
 	target := ""
 	if len(p) > 0 {
 		if _, err := os.Stat(p[0]); err == nil {

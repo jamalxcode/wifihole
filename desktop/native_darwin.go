@@ -97,6 +97,12 @@ func systemLang() string {
 	return "en"
 }
 
+// onlyHere keeps the keys out of Time Machine, so no copy ends up on another disk.
+func onlyHere(dir string) {
+	_ = os.MkdirAll(dir, 0o700)
+	_ = exec.Command("/usr/bin/tmutil", "addexclusion", dir).Run()
+}
+
 func system() string { return "darwin" }
 
 // install unpacks the new app, puts it where this one is, and starts it once this one has closed.

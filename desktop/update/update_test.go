@@ -39,21 +39,20 @@ func TestUpdate(t *testing.T) {
 	_, stranger, _ := ed25519.GenerateKey(nil)
 	app := bytes.Repeat([]byte("new app "), 100000)
 	sum := sha256.Sum256(app)
-	commit := strings.Repeat("ab", 20)
 	news := func(v string) News {
-		return News{Version: v, Commit: commit, Notes: "Better", Files: map[string]File{runtime.GOOS: {"Wifihole-test.bin", hex.EncodeToString(sum[:]), int64(len(app))}}}
+		return News{Version: v, Notes: "Better", Files: map[string]File{runtime.GOOS: {"Wifihole-test.bin", hex.EncodeToString(sum[:]), int64(len(app))}}}
 	}
 	var list, file []byte
 	asked := ""
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked = r.UserAgent() + " " + r.URL.String()
 		switch r.URL.Path {
-		case "/downloads/update.json":
+		case "/downloads/update2.json":
 			_, _ = w.Write(list)
-		case "/" + commit + "/Wifihole-test.bin":
+		case "/v99.0.0/Wifihole-test.bin":
 			_, _ = w.Write(file)
 		default:
-			http.Redirect(w, r, "/downloads/update.json", http.StatusFound)
+			http.Redirect(w, r, "/downloads/update2.json", http.StatusFound)
 		}
 	}))
 	defer s.Close()
@@ -66,7 +65,7 @@ func TestUpdate(t *testing.T) {
 	if err != nil || n == nil || n.Version != "99.0.0" {
 		t.Fatal(n, err)
 	}
-	if asked != "Wifihole /downloads/update.json" {
+	if asked != "Wifihole /downloads/update2.json" {
 		t.Error("said more than it should:", asked)
 	}
 	file = app
@@ -86,7 +85,7 @@ func TestUpdate(t *testing.T) {
 			t.Error("left a file behind that was", name)
 		}
 	}
-	for _, v := range []string{Version, "1.0.0", ""} {
+	for _, v := range []string{Version, "1.0.0", "0.0.1"} {
 		list, _ = Sign(news(v), key)
 		if n, err := Check(); n != nil || err != nil {
 			t.Error("went to", v, n, err)

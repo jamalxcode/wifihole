@@ -173,6 +173,10 @@ func explain(r refusal, name string) (state, text string) {
 		return "failed", name + " couldn't read one of the files."
 	case "unpaired":
 		return "failed", name + " is no longer paired with this device. Pair them again."
+	case "unapproved":
+		return "failed", name + " hasn't approved this device yet. Approve it there, then retry."
+	case "unapproved here":
+		return "failed", "Approve " + name + " on this device first."
 	case "version":
 		return "failed", name + " has a different version of Wifihole. Update both."
 	}

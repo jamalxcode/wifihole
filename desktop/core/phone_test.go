@@ -145,7 +145,7 @@ func TestPhoneStopsAndMoves(t *testing.T) {
 // An update from version 2.0 must not cost the phone its pairing.
 func TestKeepsOldPhoneIdentity(t *testing.T) {
 	d := t.TempDir()
-	c, err := loadIdentity(d)
+	c, err := loadIdentity(d, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestKeepsOldPhoneIdentity(t *testing.T) {
 	old := base64.StdEncoding.EncodeToString(x.Bytes) + "\n" + base64.StdEncoding.EncodeToString(k.Bytes) + "\n"
 	os.Remove(filepath.Join(d, "identity.pem"))
 	os.WriteFile(filepath.Join(d, "identity.txt"), []byte(old), 0o600)
-	n, err := loadIdentity(d)
+	n, err := loadIdentity(d, nil)
 	if err != nil || Fingerprint(n.Certificate[0]) != Fingerprint(c.Certificate[0]) {
 		t.Fatal("became a different device", err)
 	}

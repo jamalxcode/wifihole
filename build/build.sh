@@ -50,4 +50,9 @@ case "${1:-all}" in
     android || say "The Android app wasn't built. The reason is just above." ;;
   *) fail "Choose mac, windows, android, dev or test." ;;
 esac
+if [ "${1:-all}" = all ] && [ -f "$ROOT/private/update.key" ]; then
+  # The key for updates exists only on this computer, so the signing happens here too.
+  rm -f "$OUT/update2.json"
+  (cd "$ROOT/desktop" && go run ./cmd/release "$ROOT/private/update.key" "$OUT" "$ROOT/build/notes.txt") && say "Signed for Check for updates"
+fi
 say "Done in $((SECONDS - T)) seconds"; ls -lh "$OUT"

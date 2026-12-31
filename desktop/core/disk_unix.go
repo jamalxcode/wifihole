@@ -13,3 +13,5 @@ func freeSpace(dir string) (int64, error) {
 }
 
 func hideFolder(string) {} // the dot in front is enough
+
+func onlyMe(string) {} // the files are made readable by this user alone

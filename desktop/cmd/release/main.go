@@ -1,7 +1,7 @@
-// Command release writes update.json for the downloads branch, signed with the owner's key.
+// Command release writes update2.json for the downloads branch, signed with the owner's key.
 //
 //	release key FILE                              makes a new key and prints the public half
-//	release FILE FOLDER COMMIT NOTES ARABIC-NOTES signs the installers in FOLDER
+//	release FILE FOLDER NOTES                     signs the installers in FOLDER; NOTES is a file with a line in English and one in Arabic
 package main
 
 import (
@@ -36,7 +36,7 @@ func main() {
 		fmt.Println(base64.StdEncoding.EncodeToString(pub))
 		return
 	}
-	if len(a) != 5 {
+	if len(a) != 3 {
 		must(fmt.Errorf("see the comment at the top of this file"))
 	}
 	b, err := os.ReadFile(a[0])
@@ -47,7 +47,15 @@ func main() {
 	if base64.StdEncoding.EncodeToString(key.Public().(ed25519.PublicKey)) != update.PublicKey {
 		must(fmt.Errorf("this is not the key that the app trusts"))
 	}
-	n := update.News{Version: update.Version, Commit: a[2], Notes: a[3], NotesAr: a[4], Files: map[string]update.File{}}
+	t, err := os.ReadFile(a[2])
+	must(err)
+	line := func(i int) string {
+		if l := strings.Split(string(t), "\n"); i < len(l) {
+			return strings.TrimSpace(l[i])
+		}
+		return ""
+	}
+	n := update.News{Version: update.Version, Notes: line(0), NotesAr: line(1), Files: map[string]update.File{}}
 	for system, name := range map[string]string{"darwin": "Wifihole-mac.zip", "windows": "Wifihole-windows.exe", "android": "Wifihole-android.apk"} {
 		b, err := os.ReadFile(filepath.Join(a[1], name))
 		must(err)
@@ -56,5 +64,5 @@ func main() {
 	}
 	out, err := update.Sign(n, key)
 	must(err)
-	must(os.WriteFile(filepath.Join(a[1], "update.json"), append(out, '\n'), 0o644))
+	must(os.WriteFile(filepath.Join(a[1], "update2.json"), append(out, '\n'), 0o644))
 }

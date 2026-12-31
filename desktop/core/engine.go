@@ -43,6 +43,8 @@ type Device struct {
 	OS     string `json:"os"`
 	Kind   string `json:"kind"`
 	Online bool   `json:"online"`
+	Ask    bool   `json:"ask"` // waits for approval on this device
+	By     string `json:"by"`  // the device that brought it in, if known
 }
 
 type Peer struct {
@@ -92,8 +94,9 @@ type beacon struct {
 }
 
 type Engine struct {
-	dir string
-	ev  Events
+	dir   string
+	ev    Events
+	vault Vault
 
 	mu      sync.Mutex
 	cert    tls.Certificate
@@ -134,15 +137,18 @@ type Engine struct {
 	comeBack       time.Duration
 }
 
-func New(dir string, ev Events) (*Engine, error) {
+func New(dir string, ev Events) (*Engine, error) { return NewSafe(dir, ev, systemVault()) }
+
+// NewSafe is New with a place that protects the keys.
+func NewSafe(dir string, ev Events, v Vault) (*Engine, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	c, err := loadIdentity(dir)
+	c, err := loadIdentity(dir, v)
 	if err != nil {
 		return nil, err
 	}
-	e := &Engine{dir: dir, ev: ev, cert: c, fp: Fingerprint(c.Certificate[0]), set: loadSettings(dir), circle: loadCircle(dir),
+	e := &Engine{dir: dir, ev: ev, cert: c, fp: Fingerprint(c.Certificate[0]), set: loadSettings(dir), circle: loadCircle(dir, v), vault: v,
 		peers: map[string]*Peer{}, live: map[string]*live{}, parked: map[string]*parked{}, refused: map[string]time.Time{},
 		sent: map[string]outbox{}, arrived: map[string]time.Time{}, known: map[string]*net.UDPAddr{}, byAddr: map[string]int{}, udpPort: Port, comeBack: waitBack}
 	if e.set.Name == "" {
@@ -248,6 +254,9 @@ func (e *Engine) Start() error {
 	e.closed = false
 	e.gen++
 	gen, folder := e.gen, e.set.Folder
+	if filepath.Base(folder) == "Wifihole" { // our own folder: nobody else on this computer needs to look inside
+		_ = os.Chmod(folder, 0o700)
+	}
 	e.mu.Unlock()
 	go e.cleanJobs(folder)
 	go e.listenUDP(u)
@@ -513,7 +522,8 @@ func (e *Engine) Devices() []Device {
 	}
 	for fp, m := range e.circle.Members {
 		if fp != e.fp {
-			out = append(out, Device{fp, m.Name, m.OS, m.Kind, e.peers[fp] != nil})
+			by, ask := e.circle.Unsure[fp]
+			out = append(out, Device{fp, m.Name, m.OS, m.Kind, e.peers[fp] != nil, ask, e.circle.Members[by].Name})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -581,6 +591,10 @@ func (e *Engine) hear(b beacon, key string, from *net.UDPAddr) {
 		e.mu.Unlock()
 		return
 	}
+	if !member && b.Type == "bye" {
+		e.mu.Unlock()
+		return
+	}
 	old := e.peers[b.FP]
 	if old != nil && (b.Time < old.said || !live && old.Addr != from.IP.String()) { // a copy of something it said before
 		e.mu.Unlock()
@@ -608,9 +622,14 @@ func (e *Engine) hear(b beacon, key string, from *net.UDPAddr) {
 		p.synced = old.synced
 	}
 	e.peers[b.FP] = p
+	if !member { // it has the key, but only the person can say whether it belongs here
+		c.ask(b.FP, n, "")
+		_ = e.saveCircle()
+	}
+	sure := c.sure(b.FP)
 	changed := old == nil || member && m != n
 	// If we disagree about who belongs, talk it over. One side starts, unless only one can.
-	need := live && (key != c.Key || b.State != c.digest() && (e.fp < b.FP || !member)) && time.Since(p.synced) > 10*time.Second
+	need := sure && live && (key != c.Key || b.State != c.digest() && e.fp < b.FP) && time.Since(p.synced) > 10*time.Second
 	if need {
 		p.synced = time.Now()
 	}

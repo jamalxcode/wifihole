@@ -14,7 +14,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -26,10 +25,10 @@ import (
 )
 
 // Version is this app's version. wails.json and android/app/build.gradle must say the same.
-const Version = "2.4.0"
+const Version = "2.5.0"
 
-// PublicKey checks the signature. The secret half is never in this repo.
-var PublicKey = "N/Kv885MQXQgmvjTyaX23EJv+L1Ln/+Prc6XEH88MU4="
+// PublicKey checks the signature. The secret half exists only on the owner's Mac.
+var PublicKey = "un4tB/6Ft8dfv2h/jk/ig/HwFeieuBK2AOWKHwrJ+Lc="
 
 var site = "https://raw.githubusercontent.com/jamalxcode/wifihole/"
 
@@ -42,13 +41,13 @@ type File struct {
 // News describes one version.
 type News struct {
 	Version string          `json:"version"`
-	Commit  string          `json:"commit"` // where the files are, so they always belong together
 	Notes   string          `json:"notes"`
 	NotesAr string          `json:"notesAr"`
 	Files   map[string]File `json:"files"` // by operating system: darwin, windows, android
 }
 
-// Signed is what update.json holds.
+// Signed is what update2.json holds. (update.json was signed with the first key. It leads
+// version 2.4 to 2.5 and never changes again.)
 type Signed struct {
 	News string `json:"news"` // base64 of the JSON that was signed
 	Sig  string `json:"sig"`
@@ -57,11 +56,11 @@ type Signed struct {
 var (
 	errReach  = errors.New("couldn't reach GitHub. Check your internet connection")
 	errUnsure = errors.New("the update isn't signed by the owner of Wifihole, so it wasn't used")
-	commitRe  = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	versionRe = regexp.MustCompile(`^\d{1,4}\.\d{1,4}\.\d{1,4}$`)
 	nameRe    = regexp.MustCompile(`^Wifihole-[a-z]+\.[a-z]+$`)
 )
 
-// Sign makes the contents of update.json.
+// Sign makes the contents of update2.json.
 func Sign(n News, key ed25519.PrivateKey) ([]byte, error) {
 	b, err := json.Marshal(n)
 	if err != nil {
@@ -79,7 +78,7 @@ func open(b []byte) (*News, error) {
 	news, e1 := base64.StdEncoding.DecodeString(s.News)
 	sig, e2 := base64.StdEncoding.DecodeString(s.Sig)
 	var n News
-	if e1 != nil || e2 != nil || !ed25519.Verify(pub, news, sig) || json.Unmarshal(news, &n) != nil || !commitRe.MatchString(n.Commit) {
+	if e1 != nil || e2 != nil || !ed25519.Verify(pub, news, sig) || json.Unmarshal(news, &n) != nil || !versionRe.MatchString(n.Version) {
 		return nil, errUnsure
 	}
 	return &n, nil
@@ -124,7 +123,7 @@ func Newer(a, b string) bool {
 func Check() (*News, error) {
 	ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
 	defer stop()
-	r, err := get(ctx, site+"downloads/update.json")
+	r, err := get(ctx, site+"downloads/update2.json")
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +150,7 @@ func (n *News) Download(to string, progress func(percent int)) (err error) {
 	}
 	ctx, stop := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer stop()
-	r, err := get(ctx, site+n.Commit+"/"+f.Name)
+	r, err := get(ctx, site+"v"+n.Version+"/"+f.Name)
 	if err != nil {
 		return err
 	}
@@ -201,4 +200,4 @@ func (n *News) Download(to string, progress func(percent int)) (err error) {
 	return o.Sync()
 }
 
-func (n *News) String() string { return fmt.Sprintf("%s at %s", n.Version, n.Commit) }
+func (n *News) String() string { return n.Version }

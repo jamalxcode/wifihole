@@ -242,7 +242,7 @@ func FuzzMessage(f *testing.F) {
 		if err == nil && m.State != nil {
 			c := &Circle{Key: strings.Repeat("0", 64), Members: map[string]Member{}}
 			if m.State.valid() {
-				c.merge(m.State)
+				c.merge(m.State, "")
 				c.digest()
 			}
 		}

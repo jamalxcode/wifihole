@@ -52,6 +52,9 @@ public final class App extends Application implements Engine.Listener {
     String target;
     Engine.PairState pair = new Engine.PairState();
     String notice = "", fatal = "";
+    /** For the optional lock: whether the person has shown who they are, and when they last left. */
+    boolean unlocked;
+    long leftAt;
     private Screen screen;
     private volatile Network wifi;
     private long awakeAt;
@@ -105,6 +108,13 @@ public final class App extends Application implements Engine.Listener {
             Ringtone r = RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION));
             if (r != null) r.play();
         } catch (RuntimeException e) { /* no sound chosen */ }
+    }
+
+    /** Asks again after half a minute away, which is long enough to pick files. */
+    boolean locked() {
+        if (!prefs().getBoolean("lock", false)) return false;
+        if (unlocked && leftAt > 0 && screen == null && android.os.SystemClock.elapsedRealtime() - leftAt > 30_000) unlocked = false;
+        return !unlocked;
     }
 
     // ---- when to run: while open, while a transfer is going, or always if the user chose that

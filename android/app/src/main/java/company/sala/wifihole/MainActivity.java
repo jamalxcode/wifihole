@@ -15,6 +15,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.provider.DocumentsContract;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputFilter;
@@ -64,6 +66,13 @@ public final class MainActivity extends Activity implements App.Screen {
     private boolean reading;
     private AlertDialog pairing;
     private LinearLayout pairBox;
+    /** All paired devices, also the ones that nobody has approved here yet. */
+    private List<Engine.Device> everyone = new ArrayList<>();
+    private final Set<String> later = new LinkedHashSet<>();
+    private AlertDialog asking;
+    private View cover;
+    private boolean proving;
+    private final List<AlertDialog> open = new ArrayList<>();
     private final Map<String, Row> rows = new HashMap<>();
     /** Makes the small pictures. They are never saved. */
     private final ExecutorService art = Executors.newSingleThreadExecutor();
@@ -84,9 +93,11 @@ public final class MainActivity extends Activity implements App.Screen {
 
     @Override protected void onStart() {
         super.onStart();
+        boolean locked = app.locked(); // before the app counts as open
         app.show(this);
         if (app.engine == null) { notice(app.fatal); return; }
         for (Row r : rows.values()) { r.markTime = 0; r.rate = 0; }
+        if (locked) lock();
         devices(app.engine.devices());
         notice(app.notice);
         me();
@@ -98,6 +109,7 @@ public final class MainActivity extends Activity implements App.Screen {
 
     @Override protected void onStop() {
         for (Map.Entry<String, Runnable> e : new ArrayList<>(stopping.entrySet())) { app.main.removeCallbacks(e.getValue()); e.getValue().run(); }
+        app.leftAt = android.os.SystemClock.elapsedRealtime();
         app.hide();
         super.onStop();
     }
@@ -263,7 +275,12 @@ public final class MainActivity extends Activity implements App.Screen {
         list.addView(clear, lp(FILL, WRAP, 0));
         s.addView(list);
         root.addView(s, lp(FILL, WRAP, 0));
-        setContentView(root);
+        FrameLayout all = new FrameLayout(this);
+        all.addView(root);
+        cover = cover();
+        cover.setVisibility(View.GONE);
+        all.addView(cover);
+        setContentView(all);
     }
 
     private void me() { name.setText(app.engine.name()); hint(); }
@@ -284,11 +301,15 @@ public final class MainActivity extends Activity implements App.Screen {
 
     // ---- from the engine
 
-    @Override public void devices(List<Engine.Device> d) {
+    @Override public void devices(List<Engine.Device> all) {
+        everyone = all;
+        List<Engine.Device> d = new ArrayList<>();
+        for (Engine.Device x : all) if (!x.ask) d.add(x);
         devices = d;
         well.setDevices(d);
         first.setVisibility(d.isEmpty() ? View.VISIBLE : View.GONE);
         hint();
+        askNext();
     }
 
     @Override public void notice(String s) { notice.setText(Words.e(s)); notice.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE); }
@@ -304,11 +325,92 @@ public final class MainActivity extends Activity implements App.Screen {
         if (t.incoming) { well.worm(true); app.chime(); }
     }
 
+    // ---- the lock
+
+    private View cover() {
+        LinearLayout l = new LinearLayout(this);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setGravity(Gravity.CENTER);
+        l.setBackgroundColor(getColor(R.color.paper));
+        l.setClickable(true); // nothing behind it can be touched
+        ImageView worm = new ImageView(this);
+        worm.setImageResource(R.mipmap.icon);
+        l.addView(worm, lp(px(120), px(120), 0));
+        TextView t = text(Words.t("Wifihole is locked"), 20, R.color.ink, true);
+        t.setPadding(0, px(16), 0, px(16));
+        l.addView(t);
+        Button b = button(Words.t("Unlock"), true);
+        b.setOnClickListener(v -> unlock());
+        l.addView(b);
+        return l;
+    }
+
+    private void lock() {
+        for (AlertDialog d : new ArrayList<>(open)) d.dismiss();
+        pairing = null; // comes back after unlocking
+        cover.setVisibility(View.VISIBLE);
+        cover.setAccessibilityPaneTitle(Words.t("Wifihole is locked"));
+        if (!proving) cover.post(this::unlock);
+    }
+
+    private void unlock() {
+        prove(() -> {
+            app.unlocked = true;
+            cover.setVisibility(View.GONE);
+            pair(app.pair);
+            askNext();
+        });
+    }
+
+    /** Asks for a fingerprint, a face or the phone's own PIN. */
+    @SuppressWarnings("deprecation")
+    private void prove(Runnable then) {
+        if (proving || isFinishing()) return;
+        if (!getSystemService(android.app.KeyguardManager.class).isDeviceSecure()) {
+            if (app.prefs().getBoolean("lock", false)) { app.prefs().edit().putBoolean("lock", false).apply(); then.run(); } // the phone has no lock any more, so there is nothing to ask for
+            else toast(Words.t("Set up a fingerprint or a screen lock on this phone first."));
+            return;
+        }
+        BiometricPrompt.Builder b = new BiometricPrompt.Builder(this).setTitle(Words.t("Unlock Wifihole"));
+        if (Build.VERSION.SDK_INT >= 30) b.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK | BiometricManager.Authenticators.DEVICE_CREDENTIAL);
+        else b.setDeviceCredentialAllowed(true);
+        proving = true;
+        try {
+            b.build().authenticate(new android.os.CancellationSignal(), getMainExecutor(), new BiometricPrompt.AuthenticationCallback() {
+                @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult r) { proving = false; then.run(); }
+                @Override public void onAuthenticationError(int code, CharSequence s) { proving = false; }
+            });
+        } catch (RuntimeException e) { proving = false; }
+    }
+
+    // ---- a device that another one brought in waits for a yes on this one
+
+    private void askNext() {
+        if (asking != null || app.locked() || pairing != null) return;
+        Engine.Device found = null;
+        for (Engine.Device x : everyone) if (x.ask && !later.contains(x.id)) { found = x; break; }
+        if (found == null) return;
+        Engine.Device d = found;
+        LinearLayout l = sheet();
+        l.addView(text(Words.t("Is “{0}” yours?", Words.iso(d.name)), 20, R.color.ink, true));
+        TextView a = text(d.by.isEmpty() ? Words.t("One of your devices added it. Approve it only if it's yours.")
+                : Words.t("{0} added it. Approve it only if it's yours. If you don't know it, remove it, and {0} too.", Words.iso(d.by)), 16, R.color.soft, false);
+        a.setPadding(0, px(6), 0, px(16));
+        l.addView(a);
+        AlertDialog x = dialog(l);
+        asking = x;
+        later.add(d.id); // closing it means later
+        buttons(l, Words.t("Remove"), v -> { x.dismiss(); app.engine.remove(d.id); }, Words.t("Approve"), v -> { x.dismiss(); app.engine.approve(d.id); });
+        x.setOnDismissListener(v -> { open.remove(x); asking = null; askNext(); });
+        x.show();
+    }
+
     // ---- pairing
 
     private void startPairing() { if (app.engine != null) app.engine.pairStart(); }
 
     @Override public void pair(Engine.PairState p) {
+        if (app.locked()) return;
         if (p.stage.equals("off")) { if (pairing != null) pairing.dismiss(); pairing = null; return; }
         if (pairing == null) {
             pairBox = sheet();
@@ -707,6 +809,8 @@ public final class MainActivity extends Activity implements App.Screen {
         g.setColor(getColor(R.color.sheet));
         g.setCornerRadius(16 * dp);
         if (d.getWindow() != null) d.getWindow().setBackgroundDrawable(new android.graphics.drawable.InsetDrawable(g, px(18)));
+        open.add(d);
+        d.setOnDismissListener(x -> open.remove(d));
         return d;
     }
 
@@ -731,8 +835,8 @@ public final class MainActivity extends Activity implements App.Screen {
         LinearLayout l = sheet();
         l.addView(text(Words.t("Settings"), 21, R.color.ink, true));
         AlertDialog[] self = {null};
-        if (!devices.isEmpty()) {
-            Button m = button(Words.t("My devices") + "  (" + devices.size() + ")", false);
+        if (!everyone.isEmpty()) {
+            Button m = button(Words.t("My devices") + "  (" + everyone.size() + ")", false);
             m.setOnClickListener(v -> { self[0].dismiss(); mine(); });
             LinearLayout.LayoutParams q = lp(FILL, WRAP, 0);
             q.topMargin = px(14);
@@ -752,6 +856,12 @@ public final class MainActivity extends Activity implements App.Screen {
             if (on && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
             app.setBackground(on);
+        });
+        Switch lock = toggle(l, Words.t("Lock with fingerprint"), Words.t("Asks for your fingerprint, face or phone PIN to open the app. Files still arrive while it's locked."), app.prefs().getBoolean("lock", false));
+        lock.setOnClickListener(v -> { // changing it needs the fingerprint too
+            boolean on = lock.isChecked();
+            lock.setChecked(!on);
+            prove(() -> { app.unlocked = true; app.prefs().edit().putBoolean("lock", on).apply(); lock.setChecked(on); });
         });
         Switch sound = toggle(l, Words.t("Play a soft sound when files arrive"), Words.t("Received files go to Downloads, Wifihole."), !app.prefs().getBoolean("quiet", false));
         sound.setOnCheckedChangeListener((v, on) -> { app.prefs().edit().putBoolean("quiet", !on).apply(); app.chime(); });
@@ -793,7 +903,7 @@ public final class MainActivity extends Activity implements App.Screen {
         AlertDialog d = dialog(l);
         self[0] = d;
         ok.setOnClickListener(v -> d.dismiss());
-        d.setOnDismissListener(x -> { String n = e.getText().toString(); if (!n.equals(app.engine.name())) app.engine.setName(n); me(); });
+        d.setOnDismissListener(x -> { open.remove(d); String n = e.getText().toString(); if (!n.equals(app.engine.name())) app.engine.setName(n); me(); });
         d.show();
     }
 
@@ -847,7 +957,7 @@ public final class MainActivity extends Activity implements App.Screen {
         h.setPadding(0, 0, 0, px(8));
         l.addView(h);
         AlertDialog[] self = {null};
-        for (Engine.Device k : devices) {
+        for (Engine.Device k : everyone) {
             LinearLayout r = new LinearLayout(this);
             r.setGravity(Gravity.CENTER_VERTICAL);
             ImageView i = new ImageView(this);
@@ -856,10 +966,17 @@ public final class MainActivity extends Activity implements App.Screen {
             LinearLayout.LayoutParams z = lp(px(28), px(28), 0);
             z.setMarginEnd(px(12));
             r.addView(i, z);
-            TextView n = text(Words.iso(k.name) + "\n" + Words.t(k.online ? "Ready" : "Away"), 16, R.color.ink, false);
+            TextView n = text(Words.iso(k.name) + "\n" + (k.ask ? k.by.isEmpty() ? Words.t("Not approved") : Words.t("Not approved. Added by {0}", Words.iso(k.by)) : Words.t(k.online ? "Ready" : "Away")), 16, R.color.ink, false);
             LinearLayout.LayoutParams w = lp(0, WRAP, 1);
             w.setMarginEnd(px(8));
             r.addView(n, w);
+            if (k.ask) {
+                Button y = button(Words.t("Approve"), true);
+                y.setOnClickListener(v -> { app.engine.approve(k.id); self[0].dismiss(); });
+                LinearLayout.LayoutParams yp = lp(WRAP, WRAP, 0);
+                yp.setMarginEnd(px(6));
+                r.addView(y, yp);
+            }
             Button b = button(Words.t("Remove"), false);
             b.setContentDescription(Words.t("Remove {0}", k.name));
             b.setOnClickListener(v -> sure(Words.t("Remove {0}?", Words.iso(k.name)), Words.t("It can no longer send to or receive from any of your devices."), Words.t("Remove"), () -> { l.removeView(r); app.engine.remove(k.id); }));

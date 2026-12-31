@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const api = new Proxy({}, { get: (_, f) => (...a) => window.go.main.App[f](...a) });
 const still = matchMedia("(prefers-reduced-motion: reduce)");
-let peers = [], state = {}, jobs = new Map(), staged = [], pair = { stage: "off", found: [] };
+let peers = [], everyone = [], state = {}, jobs = new Map(), staged = [], pair = { stage: "off", found: [] };
 
 /* Words. English is the key; ar.json holds the Arabic, for the engine's messages too. */
 let words = {}, patterns = [];
@@ -365,6 +365,25 @@ $("clear").onclick = () => {
   showClear();
 };
 
+/* a device that another one brought in waits for a yes on this one */
+const later = new Set();
+let asked = null;
+function setDevices(l) {
+  everyone = l || []; peers = everyone.filter(d => !d.ask);
+  if ($("ask").open && !everyone.some(d => d.ask && d.id === asked)) $("ask").close();
+  askNext();
+}
+const whoBrought = d => d.by ? T("{0} added it. Approve it only if it's yours. If you don't know it, remove it, and {0} too.", iso(d.by)) : T("One of your devices added it. Approve it only if it's yours.");
+function askNext() {
+  const d = everyone.find(d => d.ask && !later.has(d.id));
+  if (!d || busyWithDialog()) return;
+  asked = d.id; $("askTitle").textContent = T("Is “{0}” yours?", iso(d.name)); $("askText").textContent = whoBrought(d); $("ask").showModal();
+}
+$("ask").addEventListener("close", () => { if (asked) later.add(asked); asked = null; setTimeout(askNext, 0); });
+$("askYes").onclick = async () => { const id = asked; $("ask").close(); try { await api.Approve(id); } catch (e) { trouble(e); } };
+$("askNo").onclick = async () => { const id = asked; $("ask").close(); try { await api.Remove(id); } catch (e) { trouble(e); } };
+for (const d of document.querySelectorAll("dialog")) if (d.id !== "ask") d.addEventListener("close", () => setTimeout(askNext, 0));
+
 /* pairing */
 function showPair(p) {
   const was = pair.stage; pair = p;
@@ -398,7 +417,7 @@ $("pairing").addEventListener("cancel", () => { if (pair.stage !== "done") api.P
 /* settings */
 let sureDo = null;
 function sure(title, text, yes, f) { $("sureTitle").textContent = title; $("sureText").textContent = text; $("sureYes").textContent = yes; sureDo = f; $("sure").showModal(); }
-$("sureYes").onclick = async () => { $("sure").close(); await tryPref(sureDo, "devError"); if (!peers.length) $("devices").close(); };
+$("sureYes").onclick = async () => { $("sure").close(); await tryPref(sureDo, "devError"); if (!everyone.length) $("devices").close(); };
 async function tryPref(f, where = "prefError") {
   $(where).hidden = true;
   try { await f(); } catch (x) { $(where).textContent = E(x); $(where).hidden = false; }
@@ -409,15 +428,16 @@ function fillPrefs() {
   $("prefLang").value = state.chosen; $("prefSound").checked = !state.quiet;
   $("menuBox").hidden = state.platform !== "windows"; $("menuMac").hidden = state.platform !== "darwin";
   showRenew();
-  $("openMine").hidden = !peers.length; $("mineCount").textContent = peers.length;
-  $("mine").replaceChildren(...peers.map(p => {
-    const li = el("li"), s = el("span", "", p.name), b = el("button", "", T("Remove")); s.dir = "auto"; s.append(el("small", "", p.online ? T("Ready") : T("Away")));
+  $("openMine").hidden = !everyone.length; $("mineCount").textContent = everyone.length;
+  $("mine").replaceChildren(...everyone.map(p => {
+    const li = el("li"), s = el("span", "", p.name), b = el("button", "", T("Remove")); s.dir = "auto"; s.append(el("small", "", p.ask ? p.by ? T("Not approved. Added by {0}", iso(p.by)) : T("Not approved") : p.online ? T("Ready") : T("Away")));
     li.innerHTML = svg(looks(p)); b.setAttribute("aria-label", T("Remove {0}", iso(p.name)));
     b.onclick = () => sure(T("Remove {0}?", iso(p.name)), T("It can no longer send to or receive from any of your devices."), T("Remove"), () => api.Remove(p.id));
-    li.append(s, b); return li;
+    if (p.ask) { const y = el("button", "main", T("Approve")); y.onclick = () => tryPref(() => api.Approve(p.id), "devError"); li.append(s, y, b); } else li.append(s, b);
+    return li;
   }));
 }
-async function reload() { const s = await api.State(), was = state.lang; state = s; peers = s.devices || []; if (was !== s.lang) speak(); showMe(); showPeers(); }
+async function reload() { const s = await api.State(), was = state.lang; state = s; setDevices(s.devices); if (was !== s.lang) speak(); showMe(); showPeers(); }
 $("settings").onclick = async () => { $("prefError").hidden = true; await reload(); if (["newest", "idle"].includes(renew.at)) renew = { at: "idle" }; fillPrefs(); $("prefs").showModal(); };
 $("openMine").onclick = () => { $("devError").hidden = true; $("prefs").close(); $("devices").showModal(); };
 $("devBack").onclick = () => { $("devices").close(); $("prefs").showModal(); };
@@ -454,7 +474,7 @@ addEventListener("contextmenu", e => { if (!e.target.closest("input")) e.prevent
 (async function () {
   await loadWords();
   const rt = window.runtime;
-  rt.EventsOn("devices", p => { peers = p || []; showPeers(); if (($("prefs").open && !$("prefs").contains(document.activeElement)) || $("devices").open) fillPrefs(); });
+  rt.EventsOn("devices", p => { setDevices(p); showPeers(); if (($("prefs").open && !$("prefs").contains(document.activeElement)) || $("devices").open) fillPrefs(); });
   rt.EventsOn("pair", showPair);
   rt.EventsOn("staged", setStaged);
   rt.EventsOn("transfer", onTransfer);

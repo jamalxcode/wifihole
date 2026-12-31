@@ -39,14 +39,14 @@ func Fingerprint(der []byte) string {
 
 // loadIdentity returns this device's self-made certificate, creating it on first run.
 // It carries no personal information: the subject is always just "wifihole".
-func loadIdentity(dir string) (tls.Certificate, error) {
+func loadIdentity(dir string, v Vault) (tls.Certificate, error) {
 	path := filepath.Join(dir, "identity.pem")
-	if b, err := os.ReadFile(path); err == nil {
+	if b, err := readSecret(path, v); err == nil {
 		if c, err := tls.X509KeyPair(b, b); err == nil {
 			return c, nil
 		}
 	}
-	if c, ok := oldPhoneIdentity(dir, path); ok {
+	if c, ok := oldPhoneIdentity(dir, path, v); ok {
 		return c, nil
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -73,14 +73,14 @@ func loadIdentity(dir string) (tls.Certificate, error) {
 	}
 	out := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kb})...)
-	if err := writeAtomic(path, out); err != nil {
+	if err := writeSecret(path, out, v); err != nil {
 		return tls.Certificate{}, err
 	}
 	return tls.X509KeyPair(out, out)
 }
 
 // oldPhoneIdentity converts the file that version 2.0 for Android used.
-func oldPhoneIdentity(dir, path string) (tls.Certificate, bool) {
+func oldPhoneIdentity(dir, path string, v Vault) (tls.Certificate, bool) {
 	old := filepath.Join(dir, "identity.txt")
 	b, err := os.ReadFile(old)
 	if err != nil {
@@ -94,7 +94,7 @@ func oldPhoneIdentity(dir, path string) (tls.Certificate, bool) {
 	k, e2 := base64.StdEncoding.DecodeString(l[1])
 	out := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k})...)
 	pair, err := tls.X509KeyPair(out, out)
-	if e1 != nil || e2 != nil || err != nil || writeAtomic(path, out) != nil {
+	if e1 != nil || e2 != nil || err != nil || writeSecret(path, out, v) != nil {
 		return tls.Certificate{}, false
 	}
 	_ = os.Remove(old)

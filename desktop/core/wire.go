@@ -165,6 +165,12 @@ func (e *Engine) connect(p Peer, kind string) (*tls.Conn, error) {
 	if !onLAN(net.ParseIP(p.Addr), e.localNets()) {
 		return nil, lost{p.Name + " isn't on this Wi-Fi"}
 	}
+	e.mu.Lock()
+	sure := e.circle.sure(p.ID)
+	e.mu.Unlock()
+	if !sure { // it learns nothing from this device before it is approved
+		return nil, refusal{"unapproved here", 0}
+	}
 	raw, err := e.dial(p.Addr, p.Port)
 	if err != nil {
 		return nil, lost{"couldn't reach " + p.Name + ". Check that Wifihole is open there and that a firewall isn't blocking it"}
@@ -201,11 +207,11 @@ func (e *Engine) connect(p Peer, kind string) (*tls.Conn, error) {
 		c.Close()
 		return nil, refusal{m.Reason, 0}
 	}
-	if !e.admit(fp, p.key, m, "s", me, fp) {
+	if no := e.admit(fp, p.key, m, "s", me, fp); no != "" {
 		c.Close()
-		return nil, refusal{"unpaired", 0}
+		return nil, refusal{no, 0}
 	}
-	e.absorb(m.State)
+	e.absorb(m.State, fp)
 	return c, nil
 }
 
@@ -310,15 +316,15 @@ func (e *Engine) greet(raw net.Conn, from string) {
 		_ = writeMsg(c, message{Reason: "version"})
 		return
 	}
-	if !e.admit(fp, key, m, "c", fp, me) {
-		_ = writeMsg(c, message{Reason: "unpaired"})
+	if no := e.admit(fp, key, m, "c", fp, me); no != "" {
+		_ = writeMsg(c, message{Reason: no})
 		return
 	}
 	mine := e.circleCopy()
 	if writeMsg(c, message{V: proto, Name: name, OS: osName(), State: mine, Proof: hex.EncodeToString(derive(key, "member", "s", fp, me))}) != nil {
 		return
 	}
-	e.absorb(m.State)
+	e.absorb(m.State, fp)
 	if m.Kind == "send" {
 		release()
 		e.receive(c, fp, shortName(m.Name))

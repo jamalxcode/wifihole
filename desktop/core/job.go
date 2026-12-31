@@ -90,10 +90,12 @@ func jobKey(sender string, files []fileInfo) string {
 
 func openDiskJob(root, key string, files []fileInfo) (*diskJob, error) {
 	j := &diskJob{root: root, dir: filepath.Join(root, ".incoming", key[:24]), files: files, tops: map[string]string{}}
-	if err := os.MkdirAll(j.dir, 0o755); err != nil {
+	// Everything starts in here, so what is set for this folder also holds for the finished files.
+	if err := os.MkdirAll(j.dir, 0o700); err != nil {
 		return nil, err
 	}
 	hideFolder(filepath.Join(root, ".incoming"))
+	onlyMe(filepath.Join(root, ".incoming"))
 	p := filepath.Join(j.dir, "progress")
 	if b, err := os.ReadFile(p); err == nil {
 		s := bufio.NewScanner(bytes.NewReader(b))
@@ -158,7 +160,7 @@ func tailHash(r io.ReaderAt, end int64) (string, error) {
 }
 
 func (j *diskJob) open(offset int64) (io.Writer, error) {
-	f, err := os.OpenFile(j.partPath(), os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(j.partPath(), os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +199,7 @@ func (j *diskJob) finish() error {
 			l.Top, l.At, l.Kept = parts[0], top, top
 		}
 		final = filepath.Join(append([]string{top}, parts[1:]...)...)
-		if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(final), 0o700); err != nil {
 			return err
 		}
 		final = uniquePath(final)

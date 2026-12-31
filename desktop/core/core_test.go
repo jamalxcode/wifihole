@@ -165,6 +165,16 @@ func paired(t *testing.T, a, b *box) {
 	until(t, "online", func() bool { return a.online(b) && b.online(a) })
 }
 
+// asks returns who brought o in, "" if that isn't known, or "-" if o needs no approval here.
+func (b *box) asks(o *box) string {
+	for _, d := range b.Devices() {
+		if d.ID == o.id() && d.Ask {
+			return d.By
+		}
+	}
+	return "-"
+}
+
 func (b *box) online(o *box) bool {
 	for _, d := range b.Devices() {
 		if d.ID == o.fp && d.Online {
@@ -217,8 +227,31 @@ func TestPairOnceThenThirdJoins(t *testing.T) {
 	paired(t, a, b)
 	c := boot(t, d[2], "C", 48903, 48901, 48902)
 	paired(t, c, b) // C has never met A
-	until(t, "A and C know each other", func() bool { return a.online(c) && c.online(a) })
+	until(t, "A asks about C", func() bool { return a.asks(c) == "B" && c.online(a) })
 	f := file(t, "x.bin", 3<<20)
+	// Until somebody says yes on A, nothing goes in or out.
+	if _, err := c.Send(a.fp, []string{f}); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "A refuses it", func() bool { return c.last().State == "failed" && strings.Contains(c.last().Error, "hasn't approved") })
+	if _, err := a.Send(c.fp, []string{f}); err != nil {
+		t.Fatal(err)
+	}
+	until(t, "A doesn't send either", func() bool { return a.last().State == "failed" && strings.Contains(a.last().Error, "Approve C") })
+	if _, err := os.Stat(filepath.Join(d[0], "in", "x.bin")); err == nil {
+		t.Fatal("a device that nobody approved could send")
+	}
+	// The question survives a restart.
+	a.Close()
+	a = boot(t, d[0], "A", 48901, 48902, 48903)
+	until(t, "A still asks", func() bool { return a.asks(c) == "B" && a.online(b) })
+	if b.asks(c) != "-" || c.asks(a) != "-" || c.asks(b) != "-" {
+		t.Error("asked about a device that was paired by hand")
+	}
+	if err := a.Approve(c.fp); err != nil || a.asks(c) != "-" {
+		t.Fatal(err)
+	}
+	until(t, "A and C know each other", func() bool { return a.online(c) && c.online(a) })
 	if _, err := c.Send(a.fp, []string{f}); err != nil {
 		t.Fatal(err)
 	}
@@ -339,6 +372,12 @@ func TestImpostorGetsNothing(t *testing.T) {
 	paired(t, a, b)
 	key := a.circleCopy().Key
 	fake := Peer{ID: strings.Repeat("ab", 32), Name: "Mum", Addr: "127.0.0.1", Port: 48932, key: key, seen: time.Now()}
+	if _, err := a.connect(fake, "sync"); err == nil || err.Error() != "unapproved here" {
+		t.Error("called a device that nobody approved:", err)
+	}
+	a.Engine.mu.Lock()
+	a.circle.Members[fake.ID] = Member{"Mum", "mac", ""} // approved, but somebody else answers in its place
+	a.Engine.mu.Unlock()
 	if _, err := a.connect(fake, "sync"); err == nil || !strings.Contains(err.Error(), "different device") {
 		t.Error(err)
 	}
@@ -509,8 +548,8 @@ func TestCircleMerge(t *testing.T) {
 	x := &Circle{Epoch: 2, Key: k("1"), Members: m("a", "b"), Removed: []string{k("c")}, Old: []string{k("0")}}
 	y := &Circle{Epoch: 2, Key: k("2"), Members: m("a", "b", "c", "d"), Removed: []string{k("d")}, Old: []string{k("0")}}
 	p, q := x.copy(), y.copy()
-	p.merge(y)
-	q.merge(x)
+	p.merge(y, "")
+	q.merge(x, "")
 	if p.digest() != q.digest() || len(p.Members) != 2 || p.Key != k("2") || !has(p.Old, k("1")) || !has(q.Old, k("1")) {
 		t.Errorf("%+v\n%+v", p, q)
 	}
