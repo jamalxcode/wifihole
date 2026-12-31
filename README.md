@@ -12,7 +12,7 @@ Sends files between your own Mac, Windows and Android devices on the same Wi-Fi.
 | **Mac** macOS 13 or later, Apple silicon and Intel | [Wifihole-mac.zip](https://github.com/jamalxcode/wifihole/raw/downloads/Wifihole-mac.zip) |
 | **Windows** 10 or 11 | [Wifihole-windows.exe](https://github.com/jamalxcode/wifihole/raw/downloads/Wifihole-windows.exe) |
 
-Version 2.0.0. Version 1 can't talk to version 2, so update every device. Checksums are on the [downloads branch](https://github.com/jamalxcode/wifihole/tree/downloads).
+Version 2.2.0. Version 1 can't talk to version 2, so update every device. Checksums are on the [downloads branch](https://github.com/jamalxcode/wifihole/tree/downloads).
 
 The apps aren't signed with Apple or Microsoft, so the first launch shows a warning:
 
