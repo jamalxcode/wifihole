@@ -31,6 +31,7 @@ type App struct {
 	ctx   context.Context
 	eng   *core.Engine
 	fatal string
+	up    chan struct{} // closed when the engine is there, or has failed
 
 	mu     sync.Mutex
 	last   map[string]core.Transfer
@@ -49,7 +50,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	a := &App{last: map[string]core.Transfer{}}
+	a := &App{last: map[string]core.Transfer{}, up: make(chan struct{})}
 	afterUpdate(os.Args[1:])
 	start := options.Normal
 	if slices.Contains(os.Args[1:], "--login") {
@@ -129,6 +130,8 @@ func (a *App) start(ctx context.Context) {
 	a.mu.Lock()
 	a.ctx = ctx
 	a.mu.Unlock()
+	up := sync.OnceFunc(func() { close(a.up) })
+	defer up()
 	dir, err := keyDir()
 	if err == nil {
 		go onlyHere(dir)
@@ -152,6 +155,7 @@ func (a *App) start(ctx context.Context) {
 		runtime.EventsEmit(ctx, "notice", a.fatal)
 		return
 	}
+	up()
 	services(a)
 	_ = menuSet(!a.eng.Settings().NoMenu)
 	if loginGet() {
@@ -278,7 +282,19 @@ type State struct {
 	Jobs     []core.Transfer `json:"jobs"`
 }
 
+// wait is for a window that is faster than the keys. Without it, it could show an empty list, or
+// what should be behind the lock.
+func (a *App) wait() {
+	if a.up != nil {
+		select {
+		case <-a.up:
+		case <-time.After(20 * time.Second):
+		}
+	}
+}
+
 func (a *App) State() State {
+	a.wait()
 	s := State{Devices: []core.Device{}, Notice: a.fatal, Jobs: []core.Transfer{}, Platform: goruntime.GOOS, Lang: a.lang(), Version: update.Version}
 	if a.eng == nil {
 		return s
@@ -316,6 +332,7 @@ func (a *App) ClearList() {
 func (a *App) ClearStaged() { a.mu.Lock(); a.staged = nil; a.mu.Unlock() }
 
 func (a *App) ready() error {
+	a.wait()
 	if a.eng == nil || a.fatal != "" {
 		return errors.New("Wifihole couldn't start: " + a.fatal)
 	}

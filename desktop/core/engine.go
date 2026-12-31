@@ -94,6 +94,8 @@ type Engine struct {
 	ears    map[int]ear
 	peers   map[string]*Peer
 	live    map[string]*live
+	inbox   map[string]*live // incoming ones whose files are still open, also just after a cancel
+	again   map[string]bool  // Retry is looking for the files
 	parked  map[string]*parked
 	refused map[string]time.Time // transfers I cancelled, by key
 	sent    map[string]outbox
@@ -151,7 +153,7 @@ func NewSafe(dir string, ev Events, v Vault) (*Engine, error) {
 	}
 	e := &Engine{dir: dir, ev: ev, vault: v, cert: c, fp: Fingerprint(c.Certificate[0]), set: loadSettings(dir), renewed: renewed,
 		keys: map[string]string{}, heard: map[string]string{}, ears: map[int]ear{}, ctx: context.Background(), wake: make(chan bool, 1), slowGap: slowGap, ttl: peerTTL,
-		peers: map[string]*Peer{}, live: map[string]*live{}, parked: map[string]*parked{}, refused: map[string]time.Time{},
+		peers: map[string]*Peer{}, live: map[string]*live{}, inbox: map[string]*live{}, again: map[string]bool{}, parked: map[string]*parked{}, refused: map[string]time.Time{},
 		sent: map[string]outbox{}, arrived: map[string]time.Time{}, known: map[string]*net.UDPAddr{}, byAddr: map[string]int{}, udpPort: Port, comeBack: waitBack}
 	e.book = e.loadBook()
 	if had != nil && len(e.book.Friends) > 0 { // a new private key means that nobody knows this device any more
@@ -422,11 +424,7 @@ func (e *Engine) Close() {
 	}
 	l.Close()
 	for _, c := range conns {
-		if t, ok := c.(*tls.Conn); ok {
-			t.NetConn().Close() // at once: a polite goodbye can wait on a stuck connection
-		} else {
-			c.Close()
-		}
+		hangUp(c)
 	}
 	e.PairStop()
 	e.shout("bye", false)

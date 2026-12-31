@@ -413,7 +413,7 @@ public final class MainActivity extends Activity implements App.Screen {
 
     @Override public void pair(Engine.PairState p) {
         if (app.locked()) return;
-        if (p.stage.equals("off")) { if (pairing != null) pairing.dismiss(); pairing = null; return; }
+        if (p.stage.equals("off")) { if (pairing != null) pairing.dismiss(); pairing = null; askNext(); return; }
         if (pairing == null) {
             pairBox = sheet();
             pairing = dialog(pairBox);
@@ -601,7 +601,7 @@ public final class MainActivity extends Activity implements App.Screen {
                 if (i > 0) p.setMarginStart(px(-22));
                 v.setElevation(i * dp);
                 stagedPics.addView(v, p);
-                art.execute(() -> show(v, o.picture(px(48))));
+                if (!art.isShutdown()) art.execute(() -> show(v, o.picture(px(48)))); // the screen may have closed while the files were read
             }
         }
         hint();

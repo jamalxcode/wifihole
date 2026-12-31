@@ -6,6 +6,9 @@ import (
 	"time"
 )
 
+// anywhere in the name: how VPN programs call their adapters on Windows
+var skipWords = []string{"vpn", "nordlynx", "wintun", "wireguard", "zerotier", "hamachi", "tap-", "tunnel"}
+
 var skipIfaces = []string{"utun", "tun", "tap", "wg", "ppp", "ipsec", "tailscale", "zt", "docker", "veth", "vethernet", "br-", "vmnet", "vboxnet", "llw", "awdl"}
 
 // localNets lists the IPv4 networks this computer is directly attached to.
@@ -39,6 +42,11 @@ next:
 		low := strings.ToLower(i.Name)
 		for _, p := range skipIfaces {
 			if strings.HasPrefix(low, p) {
+				continue next
+			}
+		}
+		for _, w := range skipWords {
+			if strings.Contains(low, w) {
 				continue next
 			}
 		}

@@ -11,6 +11,8 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 type live struct {
@@ -137,7 +139,9 @@ func sentence(err error) string {
 	if errors.As(err, &pe) {
 		s = pe.Path + ": " + pe.Err.Error()
 	}
-	s = strings.ToUpper(s[:1]) + s[1:]
+	if r, n := utf8.DecodeRuneInString(s); n > 0 { // it can start with a name in any language
+		s = string(unicode.ToUpper(r)) + s[n:]
+	}
 	if !strings.HasSuffix(s, ".") {
 		s += "."
 	}
@@ -218,6 +222,65 @@ func (e *Engine) Cancel(id string) {
 	})
 }
 
+// cut ends every transfer with a device that isn't approved here any more, at once.
+func (e *Engine) cut() {
+	e.mu.Lock()
+	why := func(t *Transfer) {
+		r := "unpaired"
+		if _, ok := e.book.Friends[t.PeerID]; ok {
+			r = "unapproved here"
+		}
+		t.State, t.Error = explain(refusal{r, 0}, t.Peer)
+	}
+	var conns []net.Conn
+	var news []Transfer
+	for id, l := range e.live {
+		if e.book.sure(l.t.PeerID) {
+			continue
+		}
+		l.stop, l.ended = true, true
+		if l.conn != nil {
+			conns = append(conns, l.conn)
+		}
+		why(&l.t)
+		e.seq++
+		l.t.Seq = e.seq
+		news = append(news, l.t)
+		delete(e.live, id)
+	}
+	var drop []*parked
+	for id, p := range e.parked {
+		if e.book.sure(p.t.PeerID) {
+			continue
+		}
+		why(&p.t)
+		e.seq++
+		p.t.Seq = e.seq
+		news = append(news, p.t)
+		drop = append(drop, p)
+		delete(e.parked, id)
+	}
+	e.mu.Unlock()
+	for _, c := range conns {
+		hangUp(c)
+	}
+	for _, p := range drop {
+		e.dropJob(p.folder, p.key)
+	}
+	for _, t := range news {
+		e.emit(t)
+	}
+}
+
+// hangUp closes a connection at once. A polite goodbye can wait on a stuck one.
+func hangUp(c net.Conn) {
+	if t, ok := c.(*tls.Conn); ok {
+		t.NetConn().Close()
+	} else {
+		c.Close()
+	}
+}
+
 // Send starts sending files or folders to one of my devices and returns the transfer's id.
 func (e *Engine) Send(peerID string, paths []string) (string, error) {
 	return e.send(newID(), peerID, func() ([]Item, error) { return collect(paths) })
@@ -237,11 +300,15 @@ func (e *Engine) CanRetry(id string) bool {
 func (e *Engine) Retry(id string) error {
 	e.mu.Lock()
 	o, ok := e.sent[id]
-	busy := e.live[id] != nil
+	busy := e.live[id] != nil || e.again[id]
+	if ok && !busy {
+		e.again[id] = true
+	}
 	e.mu.Unlock()
 	if !ok || busy {
 		return nil
 	}
+	defer func() { e.mu.Lock(); delete(e.again, id); e.mu.Unlock() }()
 	_, err := e.send(id, o.peer, o.items)
 	return err
 }
@@ -341,7 +408,8 @@ func (e *Engine) runSend(l *live, p Peer, items []Item, files []fileInfo) {
 			}
 			patience := e.comeBack
 			e.mu.Unlock()
-			if closed {
+			if closed { // the app is resting, and nothing may look busy meanwhile
+				e.fail(l, errors.New(p.Name+" didn't come back. Retry continues where it stopped"))
 				return
 			}
 			if back || !began && time.Since(at) > 5*time.Second {
@@ -541,8 +609,6 @@ func (e *Engine) receive(c *tls.Conn, fp, name string) {
 	e.mu.Lock()
 	folder := e.set.Folder
 	was, no := e.refused[key]
-	before := e.live[id]
-	got, have := e.arrived[key]
 	if !offer.Again {
 		delete(e.refused, key)
 	}
@@ -553,35 +619,52 @@ func (e *Engine) receive(c *tls.Conn, fp, name string) {
 		say(c, "cancelled", 0)
 		return
 	}
-	if have && offer.Again && before == nil && time.Since(got) < waitBack+time.Minute {
-		// Everything is here already. Only the last word got lost, so say it again.
-		if writeMsg(c, message{File: len(offer.Files)}) == nil {
-			if g, err := readMsg(c, 4096); err == nil && g.Go {
-				_ = writeMsg(c, message{Done: true})
+	l := &live{conn: c, key: key, from: offer.Send, over: make(chan struct{}), t: Transfer{ID: id, Dir: "in", Peer: name, PeerID: fp, Title: titleOf(offer.Files), Count: len(offer.Files), Total: total, State: "connecting"}}
+	for { // only one at a time may write to the place where these files wait
+		e.mu.Lock()
+		before := e.inbox[id]
+		if before == nil {
+			if !e.book.sure(fp) { // removed a moment ago
+				e.mu.Unlock()
+				return
 			}
+			if got, have := e.arrived[key]; have && offer.Again && time.Since(got) < waitBack+time.Minute {
+				e.mu.Unlock()
+				// Everything is here already. Only the last word got lost, so say it again.
+				if writeMsg(c, message{File: len(offer.Files)}) == nil {
+					if g, err := readMsg(c, 4096); err == nil && g.Go {
+						_ = writeMsg(c, message{Done: true})
+					}
+				}
+				return
+			}
+			delete(e.parked, id)
+			e.seq++
+			l.t.Seq = e.seq
+			e.inbox[id], e.live[id] = l, l
+			t := l.t
+			e.mu.Unlock()
+			e.emit(t)
+			break
 		}
-		return
-	}
-	if before != nil && before.from != offer.Send && e.alive(before) {
-		say(c, "duplicate", 0) // sent twice, and the first one is doing fine
-		return
-	}
-	if before != nil { // the same transfer over a connection that just died
-		if before.conn != nil {
-			before.conn.Close()
+		e.mu.Unlock()
+		if before.from != offer.Send && e.alive(before) {
+			say(c, "duplicate", 0) // sent twice, and the first one is doing fine
+			return
 		}
+		hangUp(before.conn) // the same transfer over a connection that just died
 		select {
 		case <-before.over:
 		case <-time.After(5 * time.Second):
 			return
 		}
 	}
-	e.mu.Lock()
-	delete(e.parked, id)
-	e.mu.Unlock()
-	l := &live{conn: c, key: key, from: offer.Send, t: Transfer{ID: id, Dir: "in", Peer: name, PeerID: fp, Title: titleOf(offer.Files), Count: len(offer.Files), Total: total, State: "connecting"}}
-	e.begin(l)
-	defer close(l.over)
+	defer func() {
+		e.mu.Lock()
+		delete(e.inbox, id)
+		e.mu.Unlock()
+		close(l.over)
+	}()
 
 	j, err := e.openJob(folder, key, offer.Files)
 	if err != nil {

@@ -26,6 +26,9 @@ func readSecret(path string, v Vault) ([]byte, error) {
 		}
 		return b, nil
 	}
+	if v == nil { // this copy of the app has lost its way to the key; another one may still have it
+		return nil, os.ErrPermission
+	}
 	err = os.ErrPermission
 	for i := 0; v != nil && i < 6; i++ {
 		var out []byte

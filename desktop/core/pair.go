@@ -355,8 +355,12 @@ func (e *Engine) PairPick(id string) {
 		defer raw.Close()
 		_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
 		e.mu.Lock()
+		off := e.pair != p || p.sess != s // cancelled while it was connecting
 		s.conn = raw
 		e.mu.Unlock()
+		if off {
+			return
+		}
 		cert, _, _ := e.me()
 		c := tls.Client(raw, tlsConfig(cert))
 		e.pairEnd(p, s, e.pairTalk(p, s, c, true, message{}))
@@ -574,7 +578,7 @@ func (e *Engine) pairTalk(p *pairing, s *pairSess, c *tls.Conn, client bool, fir
 	}
 	if m, open := <-heard; err != nil || !open || !m.Done { // it didn't arrive there, so don't list a device that isn't paired
 		e.mu.Lock()
-		e.book = before
+		e.book.undo(before, fp)
 		_ = e.saveBook()
 		e.mu.Unlock()
 		return gone

@@ -362,6 +362,7 @@ func (e *Engine) hurry(d time.Duration) {
 }
 
 func (e *Engine) beat(gen int) {
+	cleaned := time.Now()
 	for i := 0; ; i++ {
 		e.mu.Lock()
 		closed, missing := e.closed || e.gen != gen, len(e.peers) < len(e.book.Friends)
@@ -381,6 +382,10 @@ func (e *Engine) beat(gen int) {
 			e.network(len(e.localNets()), nil)
 		}
 		e.expire()
+		if time.Since(cleaned) > time.Hour && !e.Busy() { // unfinished files go after a day, also if the app is never closed
+			cleaned = time.Now()
+			e.cleanJobs(e.Settings().Folder)
+		}
 		select {
 		case <-time.After(gap + rand.N(gap/6+1)): // never quite the same, so there is no rhythm to spot
 		case <-e.wake:

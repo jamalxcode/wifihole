@@ -24,6 +24,7 @@ The first request, in short: something like AirDrop that works across Windows, M
 | Critique of privacy, then the fixes (2.5) | Two weak spots: a stolen device could bring in another one unasked, and the signing keys were all on GitHub. Now every new device needs a yes on each of the others, and the phone can be locked with a fingerprint. |
 | Where keys may be | "On the local hard disk the app is installed on, nothing on GitHub or remotely or on another device." App keys stay out of backups and roaming profiles. The signing keys are only on the Mac. |
 | No shared key (2.6) | "A separate key for each device." The key that all devices shared is gone: each pair works out its own. Keys are tied to the hardware, removing needs a yes everywhere, computers can be locked too, and the app is quieter on the network. Everyone had to pair once more. |
+| Review after 2.6 | Removing a device now also stops what is moving. A second removal asks again, a failed pairing takes back only itself, and unfinished files go after a day even if the app is never closed. |
 | The icon | A worm coming out of its hole with a file in its mouth. |
 
 ## What the big change did

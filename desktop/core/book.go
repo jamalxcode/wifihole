@@ -34,6 +34,7 @@ func (f Friend) sure() bool { return !f.Ask && f.Out == "" }
 // key in it that several devices share: each pair works out its own from the two private keys,
 // and stores it nowhere.
 type Book struct {
+	Me      string            `json:"me,omitempty"` // whose book it is
 	Friends map[string]Friend `json:"friends"`
 	Gone    []string          `json:"gone,omitempty"` // removed here
 	Kept    []string          `json:"kept,omitempty"` // "who|whom": who removed whom, and the answer here was to keep it
@@ -67,7 +68,7 @@ func without(l []string, s string) []string {
 }
 
 func (b *Book) copy() Book {
-	n := Book{Friends: map[string]Friend{}, Gone: append([]string(nil), b.Gone...), Kept: append([]string(nil), b.Kept...)}
+	n := Book{Me: b.Me, Friends: map[string]Friend{}, Gone: append([]string(nil), b.Gone...), Kept: append([]string(nil), b.Kept...)}
 	for k, v := range b.Friends {
 		n.Friends[k] = v
 	}
@@ -116,6 +117,12 @@ func publicKey(cert []byte) (*ecdsa.PublicKey, error) {
 func (b *Book) learn(n *News, by, me string) (changed bool) {
 	if n == nil || len(n.Friends) > maxFriends || len(n.Gone) > 1000 {
 		return false
+	}
+	for _, k := range append([]string(nil), b.Kept...) { // it took that removal back, so a later one is a new question
+		if who, whom, _ := strings.Cut(k, "|"); who == by && !has(n.Gone, whom) {
+			b.Kept = without(b.Kept, k)
+			changed = true
+		}
 	}
 	for _, f := range n.Friends {
 		id := Fingerprint(f.Cert)
@@ -172,6 +179,29 @@ func (b *Book) welcome(id string, f Friend, n *News, me string) {
 	}
 }
 
+// undo takes back a pairing that failed at the last moment, and nothing else that happened since.
+func (b *Book) undo(before Book, id string) {
+	for k, f := range b.Friends {
+		if _, old := before.Friends[k]; !old && (k == id || f.By == id || f.By == "") {
+			delete(b.Friends, k)
+		} else if old && f.Out == id && before.Friends[k].Out == "" {
+			f.Out = ""
+			b.Friends[k] = f
+		}
+	}
+	if f, old := before.Friends[id]; old {
+		b.Friends[id] = f
+	}
+	if has(before.Gone, id) && !has(b.Gone, id) {
+		b.Gone = append(b.Gone, id)
+	}
+	for _, k := range before.Kept {
+		if (strings.HasSuffix(k, "|"+id) || strings.HasPrefix(k, id+"|")) && !has(b.Kept, k) {
+			b.Kept = append(b.Kept, k)
+		}
+	}
+}
+
 // remove takes a device out, with everything it brought in that nobody approved.
 func (b *Book) remove(id string) {
 	out := []string{id}
@@ -202,8 +232,8 @@ func (e *Engine) loadBook() Book {
 	if x, err := readSecret(filepath.Join(e.dir, "book.json"), e.vault); err == nil {
 		_ = json.Unmarshal(x, &b)
 	}
-	if b.Friends == nil {
-		b.Friends = map[string]Friend{}
+	if b.Friends == nil || b.Me != "" && b.Me != e.fp { // with a new key of its own, nobody knows this device any more
+		b = Book{Friends: map[string]Friend{}}
 	}
 	for id, f := range b.Friends {
 		if Fingerprint(f.Cert) != id {
@@ -215,6 +245,7 @@ func (e *Engine) loadBook() Book {
 
 // saveBook is called with e.mu held.
 func (e *Engine) saveBook() error {
+	e.book.Me = e.fp
 	x, err := json.Marshal(e.book)
 	if err != nil {
 		return err
@@ -282,6 +313,7 @@ func (e *Engine) absorb(n *News, by string) {
 	}
 	e.mu.Unlock()
 	if changed {
+		e.cut()
 		e.tune()
 		e.sendDevices()
 	}
@@ -332,15 +364,29 @@ func (e *Engine) Remove(id string) error {
 		return nil
 	}
 	e.book.remove(id)
+	for k := range e.keys {
+		if _, ok := e.book.Friends[k]; !ok {
+			delete(e.keys, k)
+		}
+	}
+	for k := range e.known {
+		if _, ok := e.book.Friends[k]; !ok {
+			delete(e.known, k)
+		}
+	}
+	for k := range e.heard {
+		if _, ok := e.book.Friends[k]; !ok {
+			delete(e.heard, k)
+		}
+	}
 	for k := range e.peers {
 		if _, ok := e.book.Friends[k]; !ok {
 			delete(e.peers, k)
-			delete(e.keys, k)
-			delete(e.known, k)
 		}
 	}
 	err := e.saveBook()
 	e.mu.Unlock()
+	e.cut()
 	e.tune()
 	e.sendDevices()
 	e.tell()
@@ -360,6 +406,7 @@ func (e *Engine) Leave() error {
 	e.peers, e.keys, e.known, e.heard = map[string]*Peer{}, map[string]string{}, map[string]*net.UDPAddr{}, map[string]string{}
 	err = e.saveBook()
 	e.mu.Unlock()
+	e.cut()
 	e.tune()
 	e.sendDevices()
 	return err

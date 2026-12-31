@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"wifihole/core"
 )
@@ -33,5 +34,28 @@ func TestLocked(t *testing.T) {
 	}
 	if len(a.Inspect([]string{"/etc/hosts"}).Thumbs) != 0 || a.Inspect([]string{"/etc/hosts"}).Files != 0 || a.Thumb("1") != "" {
 		t.Error("looked at files")
+	}
+}
+
+// A window that is ready before the keys are must wait, not show an empty list or what is behind the lock.
+func TestWindowWaitsForTheEngine(t *testing.T) {
+	e, err := core.New(filepath.Join(t.TempDir(), "c"), core.Events{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = e.SetName("Secret")
+	_ = e.SetLock(true)
+	a := &App{last: map[string]core.Transfer{}, up: make(chan struct{})}
+	got := make(chan State, 1)
+	go func() { got <- a.State() }()
+	select {
+	case s := <-got:
+		t.Fatal("answered too early", s)
+	case <-time.After(200 * time.Millisecond):
+	}
+	a.eng, a.locked = e, true
+	close(a.up)
+	if s := <-got; !s.Locked || s.Name != "" {
+		t.Error("told something", s)
 	}
 }
