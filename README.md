@@ -66,7 +66,7 @@ The details are in [PROTOCOL.md](PROTOCOL.md). It hasn't had an independent secu
 
 ## Design
 
-[docs/DESIGN.md](docs/DESIGN.md) tells how the app came about: the decisions, what was turned down and why, and ideas for later.
+[docs/DESIGN.md](docs/DESIGN.md) tells how the app came about: what was asked for, the decisions, what was turned down and why, what it doesn't protect against, and ideas for later.
 
 ## Limits
 

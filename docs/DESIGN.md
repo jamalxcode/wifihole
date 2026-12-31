@@ -18,6 +18,11 @@ The first request, in short: something like AirDrop that works across Windows, M
 | Privacy, again | No records, audits or logs of any kind, and every transfer encrypted. A diagnostic log had just been written, and was taken out again. |
 | One engine, built at home | The Android app moved to the same Go engine as the others, and everything is compiled on the Mac instead of GitHub. |
 | The new look (2.2) | Bigger wormhole, the worm carries the files, one click fewer to send, time left, undo, small pictures, and Arabic. |
+| Small screens (2.3) | "Make the overall UI compact and small screen friendly for 13-inch screens." The window became about half the size, and grows with the space it gets. |
+| Builds without anyone there | "Next time it's on you to automate everything." A small helper on the Mac builds, signs and installs when the code changes. It can be switched off with a double-click. |
+| Updates (2.4) | A Check for updates button on every device. It asks GitHub only when pressed, because "no records" also means not telling a server every day that the app is in use. |
+| Critique of privacy, then the fixes (2.5) | Two weak spots: a stolen device could bring in another one unasked, and the signing keys were all on GitHub. Now every new device needs a yes on each of the others, and the phone can be locked with a fingerprint. |
+| Where keys may be | "On the local hard disk the app is installed on, nothing on GitHub or remotely or on another device." App keys stay out of backups and roaming profiles. The signing keys are only on the Mac. |
 | The icon | A worm coming out of its hole with a file in its mouth. |
 
 ## What the big change did
@@ -38,7 +43,8 @@ Version 1 was built for strangers in the same room, so it had to ask every time.
 5. **A break is not a failure.** Wi-Fi drops and laptops sleep, so a transfer waits and carries on.
 6. **Ask for as little as possible.** The Android app asks for no permissions unless you turn on receiving in the background.
 7. **Keep no records.** Who sent what is written down nowhere.
-8. **Never replace a file.** A second copy gets a (1).
+8. **Keys stay on the disk they were made for.** Not in the cloud, not in a backup, not in a repo.
+9. **Never replace a file.** A second copy gets a (1).
 
 ## Choices behind the code
 
@@ -54,9 +60,26 @@ Version 1 was built for strangers in the same room, so it had to ask every time.
 
 - **Updates only on request.** An automatic check would tell GitHub every day that you use the app, so there is a button instead. Updates are signed, because the download page is the one place outside your own devices that the app listens to.
 
+## What it doesn't protect against
+
+Written down so nobody has to guess:
+
+- All your devices share one key, which they use to find each other. Each has a copy. It no longer lets anything in by itself, but it isn't strictly one key per device.
+- A stolen device that is still approved can remove your other devices from the group, until you remove it.
+- A program running under your own account can get at the keys on a Mac or a PC.
+- Someone on the Wi-Fi can tell that Wifihole is in use, though not what it sends.
+- The system keeps traces of its own, such as recent files.
+- Only the Mac has the signing keys. If it's lost, the phone app has to be reinstalled and paired again.
+- Nobody outside has reviewed it.
+
 ## Ideas for later
 
 Suggested but not chosen yet:
+
+- A separate key for each pair of devices, instead of a shared one
+- Asking before one device can remove another
+- Touch ID and Windows Hello locks on computers
+- A changing port and fewer signals, so the app is harder to spot
 
 - Send the clipboard: copy on one device, open on another
 - A photo picker on Android
