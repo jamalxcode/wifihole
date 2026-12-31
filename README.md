@@ -1,11 +1,11 @@
-# Wifihole 2.3.0 installers
+# Wifihole 2.4.0 installers
 
-How to install: see the [README](https://github.com/jamalxcode/wifihole#download). Built from commit 74686d0.
+How to install: see the [README](https://github.com/jamalxcode/wifihole#download). Built from commit a42a77b. `update.json` is what Check for updates reads.
 
 SHA-256:
 
 ```
-f01969c61fe232958b553ed3d3462572e56b2097bbe5f85a157a33c47b1f88c5  Wifihole-android.apk
-caa8a7cf30a5a2a45b5df75d5fcf04ec211b866927175c2ac87296b12c95a979  Wifihole-mac.zip
-863cf4c257042dffc7a6b730e1f176a1e3b3ec58b9c36248fcd5ff708bc1af3d  Wifihole-windows.exe
+ce1853b0adcae044de8af42bc4b4dad277358c031a9650b9f82208f41b7c2193  Wifihole-android.apk
+072f9b454932d8d8948c0647fae5128313c90a59dc8cbdafe42767843e643cf5  Wifihole-mac.zip
+77b770ff655460e8a7dfcbd77e01f08466f29879c04bd6a8bcd2714e3597097c  Wifihole-windows.exe
 ```
