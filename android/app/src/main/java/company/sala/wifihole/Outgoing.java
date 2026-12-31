@@ -9,9 +9,7 @@ import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.OpenableColumns;
 import android.webkit.MimeTypeMap;
-import company.sala.wifihole.core.Engine;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -21,12 +19,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** A file picked or shared by the user. The app sees only what was picked, never the rest of the storage. */
-final class Outgoing implements Engine.Source {
+final class Outgoing {
     private final ContentResolver r;
     private final Uri uri;
     private final File copy;
-    private final String name;
-    private final long size, time;
+    final String name;
+    final long size, time;
 
     private Outgoing(ContentResolver r, Uri uri, File copy, String name, long size, long time) {
         this.r = r;
@@ -37,20 +35,11 @@ final class Outgoing implements Engine.Source {
         this.time = time;
     }
 
-    @Override public String name() { return name; }
-    @Override public long size() { return size; }
-    @Override public long time() { return time; }
-
-    @Override public InputStream open(long from) throws IOException {
-        FileInputStream i;
-        if (copy != null) i = new FileInputStream(copy);
-        else {
-            ParcelFileDescriptor f = r.openFileDescriptor(uri, "r");
-            if (f == null) throw new IOException("can't open " + name);
-            i = new ParcelFileDescriptor.AutoCloseInputStream(f);
-        }
-        if (from > 0) i.getChannel().position(from);
-        return i;
+    /** A descriptor for Go, which closes it. */
+    int open() throws IOException {
+        ParcelFileDescriptor f = copy != null ? ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY) : r.openFileDescriptor(uri, "r");
+        if (f == null) throw new IOException("can't open " + name);
+        return f.detachFd();
     }
 
     /** Slow for files that don't report their size, so call it off the main thread. */
@@ -89,19 +78,19 @@ final class Outgoing implements Engine.Source {
     }
 
     /** Everything inside a folder the user picked. */
-    static List<Engine.Source> folder(Context c, Uri tree) throws IOException {
+    static List<Outgoing> folder(Context c, Uri tree) throws IOException {
         ContentResolver r = c.getContentResolver();
         String id = DocumentsContract.getTreeDocumentId(tree), top = "Folder";
         try (Cursor q = r.query(DocumentsContract.buildDocumentUriUsingTree(tree, id), new String[]{Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
             if (q != null && q.moveToFirst() && q.getString(0) != null) top = q.getString(0);
         }
-        List<Engine.Source> l = new ArrayList<>();
+        List<Outgoing> l = new ArrayList<>();
         walk(r, tree, id, top, l, 0);
         if (l.isEmpty()) throw new IOException("There are no files in that folder.");
         return l;
     }
 
-    private static void walk(ContentResolver r, Uri tree, String id, String path, List<Engine.Source> to, int depth) throws IOException {
+    private static void walk(ContentResolver r, Uri tree, String id, String path, List<Outgoing> to, int depth) throws IOException {
         if (depth > 30) return;
         List<String[]> inside = new ArrayList<>();
         try (Cursor q = r.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id),

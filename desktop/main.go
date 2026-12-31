@@ -67,8 +67,9 @@ func main() {
 				}
 			},
 		},
-		OnStartup:  a.start,
-		OnShutdown: func(context.Context) { a.stop() },
+		OnStartup:     a.start,
+		OnShutdown:    func(context.Context) { a.stop() },
+		OnBeforeClose: a.mayClose,
 		Mac: &mac.Options{
 			About:      &mac.AboutInfo{Title: title, Message: "Sends files between your own devices on the same Wi-Fi."},
 			OnFileOpen: func(p string) { a.take([]string{p}); a.front() },
@@ -144,6 +145,20 @@ func (a *App) start(ctx context.Context) {
 	}
 }
 
+// mayClose asks first if a transfer would be cut short.
+func (a *App) mayClose(ctx context.Context) (prevent bool) {
+	if a.eng == nil || !a.eng.Busy() {
+		return false
+	}
+	const quit, stay = "Quit", "Keep going"
+	got, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
+		Type: runtime.QuestionDialog, Title: "Quit Wifihole?",
+		Message: "A transfer isn't finished. If you quit now it stops, and continues the next time the same files are sent.",
+		Buttons: []string{quit, stay}, DefaultButton: stay, CancelButton: stay,
+	})
+	return err == nil && got != quit && got != "Yes" // Windows has its own button names
+}
+
 func (a *App) stop() {
 	if a.eng != nil {
 		a.eng.Close()
@@ -155,7 +170,12 @@ func (a *App) transfer(t core.Transfer) {
 	if a.last[t.ID].Seq < t.Seq {
 		a.last[t.ID] = t
 	}
+	moving := false
+	for _, x := range a.last {
+		moving = moving || x.State == "active" || x.State == "connecting"
+	}
 	a.mu.Unlock()
+	stayAwake(moving)
 	runtime.EventsEmit(a.ctx, "transfer", t)
 	if t.Dir == "in" && t.State == "done" {
 		attention()
@@ -203,6 +223,17 @@ func (a *App) State() State {
 	a.mu.Unlock()
 	slices.SortFunc(s.Jobs, func(x, y core.Transfer) int { return int(x.Seq - y.Seq) })
 	return s
+}
+
+// ClearList forgets the finished transfers. The list is only ever kept in memory.
+func (a *App) ClearList() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for id, t := range a.last {
+		if t.Finished() {
+			delete(a.last, id)
+		}
+	}
 }
 
 // ClearStaged forgets the files that came from the right-click menu.

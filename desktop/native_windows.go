@@ -5,7 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows/registry"
@@ -106,6 +109,27 @@ var (
 	findWindow = user32.NewProc("FindWindowW")
 	flash      = user32.NewProc("FlashWindowEx")
 )
+
+var (
+	awake     atomic.Bool
+	awakeLoop sync.Once
+	noSleep   = syscall.NewLazyDLL("kernel32.dll").NewProc("SetThreadExecutionState")
+)
+
+// stayAwake keeps the computer from going to sleep in the middle of a transfer.
+func stayAwake(on bool) {
+	awake.Store(on)
+	awakeLoop.Do(func() {
+		go func() {
+			for {
+				if awake.Load() {
+					noSleep.Call(1) // ES_SYSTEM_REQUIRED: starts the sleep timer again
+				}
+				time.Sleep(20 * time.Second)
+			}
+		}()
+	})
+}
 
 // attention flashes the taskbar button until the window is looked at.
 func attention() {

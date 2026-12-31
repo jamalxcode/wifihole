@@ -15,9 +15,11 @@ public final class KeepAlive extends Service {
         now = this;
         starting = false;
         App app = App.of(this);
-        startForeground(1, app.note(App.KEEP).setAutoCancel(false).setOngoing(true)
-                .setContentTitle(app.background() ? "Ready to receive on this Wi-Fi" : "Sending or receiving files").build(),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+        try {
+            startForeground(1, app.note(App.KEEP).setAutoCancel(false).setOngoing(true)
+                    .setContentTitle(app.background() ? "Ready to receive on this Wi-Fi" : "Sending or receiving files").build(),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
+        } catch (RuntimeException e) { stopSelf(); return START_NOT_STICKY; } // Android refuses this at some moments
         if (app.engine == null || !app.background() && !app.engine.busy()) { stopSelf(); return START_NOT_STICKY; }
         app.wake();
         return app.background() ? START_STICKY : START_NOT_STICKY;
@@ -26,7 +28,7 @@ public final class KeepAlive extends Service {
     /** Stops when there is nothing left to do. */
     void refresh() {
         App app = App.of(this);
-        if (!app.background() && !app.engine.busy()) { now = null; stopSelf(); }
+        if (app.engine == null || !app.background() && !app.engine.busy()) { now = null; stopSelf(); }
     }
 
     @Override public void onDestroy() { if (now == this) now = null; }

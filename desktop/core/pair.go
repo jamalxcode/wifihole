@@ -98,7 +98,7 @@ func (e *Engine) PairStart() {
 			}
 			look := e.pairPacket(p, "look")
 			for _, a := range direct {
-				_, _ = e.udp.WriteToUDP(look, a)
+				_, _ = e.sock().WriteToUDP(look, a)
 			}
 			_, _ = e.spread(look, i%5 == 0)
 			time.Sleep(2 * time.Second)
@@ -126,8 +126,22 @@ func (e *Engine) PairStop() {
 func (e *Engine) pairPacket(p *pairing, kind string) []byte {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	b, _ := json.Marshal(pairBeacon{proto, kind, p.id, e.set.Name, osName(), e.port})
+	// Everyone on the Wi-Fi can read this, so it says only what kind of device it is. The
+	// name follows over the encrypted connection.
+	b, _ := json.Marshal(pairBeacon{proto, kind, p.id, kindName(osName()), osName(), e.port})
 	return b
+}
+
+func kindName(os string) string {
+	switch os {
+	case "mac":
+		return "Mac"
+	case "windows":
+		return "Windows PC"
+	case "android":
+		return "Android device"
+	}
+	return "Computer"
 }
 
 func (e *Engine) pairShow(p *pairing, f func(*PairState)) {
@@ -166,7 +180,7 @@ func (e *Engine) hearPair(b pairBeacon, from *net.UDPAddr) {
 		e.pairShow(p, nil)
 	}
 	if b.Type == "look" {
-		_, _ = e.udp.WriteToUDP(e.pairPacket(p, "here"), from)
+		_, _ = e.sock().WriteToUDP(e.pairPacket(p, "here"), from)
 	}
 }
 
@@ -183,10 +197,10 @@ func (e *Engine) PairPick(id string) {
 	p.sess = s
 	e.mu.Unlock()
 	go func() {
-		raw, err := dial(to.addr, to.Port)
+		raw, err := e.dial(to.addr, to.Port)
 		if err != nil { // it may have only just joined the Wi-Fi
 			time.Sleep(time.Second)
-			raw, err = dial(to.addr, to.Port)
+			raw, err = e.dial(to.addr, to.Port)
 		}
 		if err == nil {
 			_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
@@ -285,7 +299,7 @@ func pairCode(client, server string, nc, ns []byte) string {
 func (e *Engine) pairTalk(p *pairing, s *pairSess, c *tls.Conn, client bool, first message) error {
 	gone := errors.New("the other device stopped pairing. Start again on both")
 	_, me, name := e.me()
-	member := e.circleCopy() != nil
+	member := e.circleCopy().paired()
 	nonce := random(32)
 	var them, nm message
 	var err error

@@ -4,9 +4,12 @@
 package core
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"io"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -15,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -44,6 +48,7 @@ type Peer struct {
 	ID, Name, OS, Addr string
 	Port, udp          int
 	key                string // the circle key it uses right now
+	said               int64  // when it last spoke, by its own clock
 	seen, synced       time.Time
 }
 
@@ -98,21 +103,32 @@ type Engine struct {
 	parked  map[string]*parked
 	refused map[string]time.Time // transfers I cancelled, by key
 	sent    map[string]outbox
+	arrived map[string]time.Time    // finished incoming transfers, in case the sender missed it
+	known   map[string]*net.UDPAddr // where each device was last heard, to find it again quickly
+	byAddr  map[string]int
 	pair    *pairing
+	netMu   sync.Mutex
+	nets    []*net.IPNet
+	netAt   time.Time
 	pending int
 	seq     int64
 	notice  string
 	closed  bool
+	gen     int // goes up with every Start
+	phone   Phone
+	unnamed bool
 	udp     *net.UDPConn
 	tcp     net.Listener
 	port    int
 
 	// test hooks
-	testLoopback bool
-	testTargets  []*net.UDPAddr
-	udpPort      int
-	testFree     int64
-	comeBack     time.Duration
+	testLoopback   bool
+	testTargets    []*net.UDPAddr
+	udpPort        int
+	testFree       int64
+	testWrap       func(net.Conn) net.Conn
+	testBeforeDone func(*tls.Conn) bool
+	comeBack       time.Duration
 }
 
 func New(dir string, ev Events) (*Engine, error) {
@@ -125,14 +141,19 @@ func New(dir string, ev Events) (*Engine, error) {
 	}
 	e := &Engine{dir: dir, ev: ev, cert: c, fp: Fingerprint(c.Certificate[0]), set: loadSettings(dir), circle: loadCircle(dir),
 		peers: map[string]*Peer{}, live: map[string]*live{}, parked: map[string]*parked{}, refused: map[string]time.Time{},
-		sent: map[string]outbox{}, udpPort: Port, comeBack: waitBack}
+		sent: map[string]outbox{}, arrived: map[string]time.Time{}, known: map[string]*net.UDPAddr{}, byAddr: map[string]int{}, udpPort: Port, comeBack: waitBack}
 	if e.set.Name == "" {
-		h, _ := os.Hostname()
+		e.unnamed = true
+		h, _ := os.Hostname() // stays between paired devices
 		h = strings.TrimSuffix(strings.TrimSuffix(h, ".local"), ".lan")
 		if h == "" {
 			h = "My computer"
 		}
 		e.set.Name = shortName(h)
+	}
+	if e.circle != nil && !e.circle.has(e.fp) { // the identity file was lost and made again
+		e.circle.Members[e.fp] = Member{e.set.Name, osName()}
+		_ = e.saveCircle()
 	}
 	if e.set.Folder == "" {
 		home, _ := os.UserHomeDir()
@@ -149,8 +170,66 @@ func (e *Engine) TestMode(udpPort int, targets []int) {
 	}
 }
 
+// TestFlaky cuts every connection after a random number of bytes.
+func (e *Engine) TestFlaky(least, most int64) {
+	e.testWrap = func(c net.Conn) net.Conn {
+		f := &flaky{Conn: c}
+		f.left.Store(least + rand.Int64N(most-least))
+		return f
+	}
+}
+
+type flaky struct {
+	net.Conn
+	left atomic.Int64
+}
+
+func (f *flaky) use(n int, err error) (int, error) {
+	if f.left.Add(-int64(n)) < 0 {
+		f.Conn.Close()
+	}
+	return n, err
+}
+func (f *flaky) Read(b []byte) (int, error)  { return f.use(f.Conn.Read(b)) }
+func (f *flaky) Write(b []byte) (int, error) { return f.use(f.Conn.Write(b)) }
+
+// TestTap hands over everything that crosses the network, for the encryption tests.
+func (e *Engine) TestTap(w io.Writer) {
+	e.testWrap = func(c net.Conn) net.Conn { return &tap{c, w} }
+}
+
+type tap struct {
+	net.Conn
+	w io.Writer
+}
+
+func (t *tap) Read(b []byte) (int, error) {
+	n, err := t.Conn.Read(b)
+	_, _ = t.w.Write(b[:n])
+	return n, err
+}
+func (t *tap) Write(b []byte) (int, error) { _, _ = t.w.Write(b); return t.Conn.Write(b) }
+
+func (e *Engine) openUDP() (*net.UDPConn, error) {
+	lc := net.ListenConfig{Control: e.control}
+	c, err := lc.ListenPacket(context.Background(), "udp4", ":"+strconv.Itoa(e.udpPort))
+	if err != nil {
+		return nil, err
+	}
+	return c.(*net.UDPConn), nil
+}
+
+func (e *Engine) sock() *net.UDPConn { e.mu.Lock(); defer e.mu.Unlock(); return e.udp }
+
+// Start switches the engine on. It can be started again after Close.
 func (e *Engine) Start() error {
-	u, err := net.ListenUDP("udp4", &net.UDPAddr{Port: e.udpPort})
+	e.mu.Lock()
+	running := e.gen > 0 && !e.closed
+	e.mu.Unlock()
+	if running {
+		return nil
+	}
+	u, err := e.openUDP()
 	if err != nil {
 		return errors.New("Wifihole is already running, or another app is using its port")
 	}
@@ -163,18 +242,53 @@ func (e *Engine) Start() error {
 	}
 	e.mu.Lock()
 	e.udp, e.tcp, e.port = u, l, l.Addr().(*net.TCPAddr).Port
-	folder := e.set.Folder
+	e.closed = false
+	e.gen++
+	gen, folder := e.gen, e.set.Folder
 	e.mu.Unlock()
-	go cleanJobs(folder)
-	go e.listenUDP()
-	go e.listenTCP()
-	go e.beat()
+	go e.cleanJobs(folder)
+	go e.listenUDP(u)
+	go e.listenTCP(l)
+	go e.beat(gen)
 	return nil
+}
+
+// NetworkChanged moves to the network the phone has just joined.
+func (e *Engine) NetworkChanged() {
+	e.netMu.Lock()
+	e.netAt = time.Time{}
+	e.netMu.Unlock()
+	e.mu.Lock()
+	gen, off, old := e.gen, e.closed || e.gen == 0, e.udp
+	e.mu.Unlock()
+	if off {
+		return
+	}
+	old.Close()
+	for i := 0; i < 20; i++ {
+		u, err := e.openUDP()
+		if err != nil {
+			time.Sleep(300 * time.Millisecond)
+			continue
+		}
+		e.mu.Lock()
+		if e.closed || e.gen != gen {
+			e.mu.Unlock()
+			u.Close()
+			return
+		}
+		e.udp = u
+		e.mu.Unlock()
+		go e.listenUDP(u)
+		break
+	}
+	e.expire()
+	e.shout("hello", true)
 }
 
 func (e *Engine) Close() {
 	e.mu.Lock()
-	if e.closed {
+	if e.closed || e.gen == 0 {
 		e.mu.Unlock()
 		return
 	}
@@ -186,16 +300,18 @@ func (e *Engine) Close() {
 			conns = append(conns, l.conn)
 		}
 	}
+	u, l := e.udp, e.tcp
+	e.peers = map[string]*Peer{}
 	e.mu.Unlock()
 	e.shout("bye", false)
+	u.Close()
+	l.Close()
 	for _, c := range conns {
-		c.Close()
-	}
-	if e.udp != nil {
-		e.udp.Close()
-	}
-	if e.tcp != nil {
-		e.tcp.Close()
+		if t, ok := c.(*tls.Conn); ok {
+			t.NetConn().Close() // at once: a polite goodbye can wait on a stuck connection
+		} else {
+			c.Close()
+		}
 	}
 }
 
@@ -205,6 +321,8 @@ func osName() string {
 		return "mac"
 	case "windows":
 		return "windows"
+	case "android":
+		return "android"
 	}
 	return "linux"
 }
@@ -247,12 +365,16 @@ func (e *Engine) packet(kind string) []byte {
 // address in turn, for routers that drop broadcasts.
 func (e *Engine) spread(b []byte, wide bool) (nets int, fail error) {
 	l := e.localNets()
+	u := e.sock()
+	if u == nil {
+		return len(l), nil
+	}
 	sent := false
 	for _, n := range l {
 		if n.IP.IsLoopback() {
 			continue
 		}
-		if _, err := e.udp.WriteToUDP(b, &net.UDPAddr{IP: broadcastOf(n), Port: Port}); err != nil {
+		if _, err := u.WriteToUDP(b, &net.UDPAddr{IP: broadcastOf(n), Port: Port}); err != nil {
 			fail = err
 		} else {
 			sent = true
@@ -261,7 +383,7 @@ func (e *Engine) spread(b []byte, wide bool) (nets int, fail error) {
 			continue
 		}
 		for i, ip := range sweep(n) {
-			_, _ = e.udp.WriteToUDP(b, &net.UDPAddr{IP: ip, Port: Port})
+			_, _ = u.WriteToUDP(b, &net.UDPAddr{IP: ip, Port: Port})
 			if i%32 == 31 {
 				time.Sleep(5 * time.Millisecond)
 			}
@@ -271,7 +393,7 @@ func (e *Engine) spread(b []byte, wide bool) (nets int, fail error) {
 	t := e.testTargets
 	e.mu.Unlock()
 	for _, a := range t {
-		_, _ = e.udp.WriteToUDP(b, a)
+		_, _ = u.WriteToUDP(b, a)
 		sent = true
 	}
 	if sent {
@@ -282,21 +404,22 @@ func (e *Engine) spread(b []byte, wide bool) (nets int, fail error) {
 
 func (e *Engine) shout(kind string, wide bool) {
 	b := e.packet(kind)
-	if b == nil || e.udp == nil {
+	u := e.sock()
+	if b == nil || u == nil {
 		return // nothing paired yet: stay silent
 	}
 	nets := e.localNets()
 	// Devices found by the wide search may never hear a broadcast, so keep talking to them directly.
 	e.mu.Lock()
 	var direct []*net.UDPAddr
-	for _, p := range e.peers {
-		if ip := net.ParseIP(p.Addr); p.udp > 0 && onLAN(ip, nets) {
-			direct = append(direct, &net.UDPAddr{IP: ip, Port: p.udp})
+	for _, a := range e.known {
+		if onLAN(a.IP, nets) {
+			direct = append(direct, a)
 		}
 	}
 	e.mu.Unlock()
 	for _, a := range direct {
-		_, _ = e.udp.WriteToUDP(b, a)
+		_, _ = u.WriteToUDP(b, a)
 	}
 	e.network(e.spread(b, wide))
 }
@@ -317,10 +440,10 @@ func (e *Engine) network(nets int, fail error) {
 	}
 }
 
-func (e *Engine) beat() {
+func (e *Engine) beat(gen int) {
 	for i := 0; ; i++ {
 		e.mu.Lock()
-		closed, paired, missing := e.closed, e.circle != nil, false
+		closed, paired, missing := e.closed || e.gen != gen, e.circle != nil, false
 		if paired {
 			missing = len(e.peers) < len(e.circle.Members)-1
 		}
@@ -383,10 +506,10 @@ func (e *Engine) sendDevices() {
 	}
 }
 
-func (e *Engine) listenUDP() {
+func (e *Engine) listenUDP(u *net.UDPConn) {
 	buf := make([]byte, 4096)
 	for {
-		n, from, err := e.udp.ReadFromUDP(buf)
+		n, from, err := u.ReadFromUDP(buf)
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
 				return
@@ -436,6 +559,10 @@ func (e *Engine) hear(b beacon, key string, from *net.UDPAddr) {
 		return
 	}
 	old := e.peers[b.FP]
+	if old != nil && (b.Time < old.said || !live && old.Addr != from.IP.String()) { // a copy of something it said before
+		e.mu.Unlock()
+		return
+	}
 	if b.Type == "bye" {
 		if old != nil && old.Addr == from.IP.String() {
 			delete(e.peers, b.FP)
@@ -449,9 +576,10 @@ func (e *Engine) hear(b beacon, key string, from *net.UDPAddr) {
 		c.Members[b.FP] = n
 		_ = e.saveCircle()
 	}
-	p := &Peer{ID: b.FP, Name: n.Name, OS: n.OS, Addr: from.IP.String(), Port: b.Port, key: key, seen: time.Now()}
+	p := &Peer{ID: b.FP, Name: n.Name, OS: n.OS, Addr: from.IP.String(), Port: b.Port, key: key, said: b.Time, seen: time.Now()}
 	if live {
 		p.udp = from.Port
+		e.known[b.FP] = from
 	}
 	if old != nil {
 		p.synced = old.synced
@@ -470,12 +598,19 @@ func (e *Engine) hear(b beacon, key string, from *net.UDPAddr) {
 	}
 	if b.Type == "hello" && live {
 		if r := e.packet("here"); r != nil {
-			_, _ = e.udp.WriteToUDP(r, from)
+			_, _ = e.sock().WriteToUDP(r, from)
 		}
 	}
 	if need {
 		go e.syncWith(cp)
 	}
+}
+
+// Busy says whether anything is moving or waiting to continue.
+func (e *Engine) Busy() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.live) > 0 || len(e.parked) > 0
 }
 
 func (e *Engine) Settings() Settings {
@@ -503,10 +638,17 @@ func (e *Engine) SetName(n string) error {
 		_ = e.saveCircle()
 	}
 	e.mu.Unlock()
-	if e.udp != nil {
-		e.Refresh()
-	}
+	e.Refresh()
 	return err
+}
+
+// DefaultName is used until the user chooses a name.
+func (e *Engine) DefaultName(n string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.unnamed && n != "" {
+		e.set.Name = shortName(n)
+	}
 }
 
 func (e *Engine) SetFolder(f string) error { return e.change(func(s *Settings) { s.Folder = f }) }

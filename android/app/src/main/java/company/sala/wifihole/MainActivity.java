@@ -31,8 +31,6 @@ import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
-import company.sala.wifihole.core.Engine;
-import company.sala.wifihole.core.Names;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -53,6 +51,7 @@ public final class MainActivity extends Activity implements App.Screen {
     private List<Engine.Device> devices = new ArrayList<>();
     private LinearLayout first;
     private Button add;
+    private TextView clear;
     private boolean reading;
     private AlertDialog pairing;
     private LinearLayout pairBox;
@@ -61,6 +60,7 @@ public final class MainActivity extends Activity implements App.Screen {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         app = App.of(this);
+        if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false); // no file names in the app switcher
         dp = getResources().getDisplayMetrics().density;
         build();
         if (b == null) shared(getIntent());
@@ -204,13 +204,22 @@ public final class MainActivity extends Activity implements App.Screen {
 
         log = new LinearLayout(this);
         log.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        clear = text("Clear list", 14, R.color.soft, true);
+        clear.setGravity(Gravity.CENTER);
+        clear.setMinHeight(px(48));
+        clear.setOnClickListener(v -> clearList());
+        clear.setVisibility(View.GONE);
         ScrollView s = new ScrollView(this) {
             @Override protected void onMeasure(int w, int h) {
                 super.onMeasure(w, MeasureSpec.makeMeasureSpec((int) (getResources().getDisplayMetrics().heightPixels * .34f), MeasureSpec.AT_MOST));
             }
         };
         s.setBackgroundColor(getColor(R.color.sheet));
-        s.addView(log);
+        list.addView(log);
+        list.addView(clear, lp(FILL, WRAP, 0));
+        s.addView(list);
         root.addView(s, lp(FILL, WRAP, 0));
         setContentView(root);
     }
@@ -258,7 +267,7 @@ public final class MainActivity extends Activity implements App.Screen {
         l.removeAllViews();
         String title, about;
         switch (p.stage) {
-            case "looking": title = "Pair a device"; about = p.found.isEmpty() ? "On your other device, open Wifihole and choose Pair a device too. It will show up here." : "Choose your other device."; break;
+            case "looking": title = "Pair a device"; about = p.found.isEmpty() ? "On your other device, open Wifihole and choose Pair a device too. It will show up here." : "Choose your other device. Its name shows once you're connected."; break;
             case "code": title = "Is this the number on " + p.peer + " too?"; about = "If both screens show the same number, they are talking straight to each other."; break;
             case "waiting": title = "Now confirm on " + p.peer; about = "Choose Yes, pair there as well."; break;
             case "done": title = "Paired with " + p.peer; about = "That's it. From now on, files between them arrive without asking."; break;
@@ -342,7 +351,7 @@ public final class MainActivity extends Activity implements App.Screen {
         try { startActivityForResult(i, code); } catch (RuntimeException e) { toast("This phone has no file picker. Share files to Wifihole from another app."); }
     }
 
-    private boolean send(String device, List<Engine.Source> l) {
+    private boolean send(String device, List<Outgoing> l) {
         String wrong = app.engine.send(device, l);
         if (wrong != null) toast(wrong);
         app.wake();
@@ -386,10 +395,10 @@ public final class MainActivity extends Activity implements App.Screen {
         else if (s != null) read(() -> new ArrayList<>(List.of(Outgoing.text(this, s.toString()))), null);
     }
 
-    private interface Reader { List<Engine.Source> read() throws IOException; }
+    private interface Reader { List<Outgoing> read() throws IOException; }
 
-    private List<Engine.Source> files(Set<Uri> uris) {
-        List<Engine.Source> l = new ArrayList<>();
+    private List<Outgoing> files(Set<Uri> uris) {
+        List<Outgoing> l = new ArrayList<>();
         for (Uri u : uris) try { l.add(Outgoing.of(this, u)); } catch (IOException | RuntimeException e) { /* counted below */ }
         int bad = uris.size() - l.size();
         if (bad > 0) app.main.post(() -> toast(bad == 1 ? "One file couldn't be opened." : bad + " files couldn't be opened."));
@@ -400,10 +409,10 @@ public final class MainActivity extends Activity implements App.Screen {
         reading = true;
         hint();
         new Thread(() -> {
-            List<Engine.Source> l = new ArrayList<>();
+            List<Outgoing> l = new ArrayList<>();
             String wrong = null;
             try { l = r.read(); } catch (IOException | RuntimeException e) { wrong = "Couldn't open that. " + e.getMessage(); }
-            List<Engine.Source> got = l;
+            List<Outgoing> got = l;
             String w = wrong;
             app.main.post(() -> {
                 reading = false;
@@ -415,7 +424,7 @@ public final class MainActivity extends Activity implements App.Screen {
         }, "read").start();
     }
 
-    private void stage(List<Engine.Source> l) {
+    private void stage(List<Outgoing> l) {
         app.staged = l;
         stagedBar.setVisibility(l.isEmpty() ? View.GONE : View.VISIBLE);
         if (!l.isEmpty()) stagedText.setText(l.size() == 1 ? l.get(0).name() + " is ready to send" : l.size() + " files are ready to send");
@@ -474,13 +483,16 @@ public final class MainActivity extends Activity implements App.Screen {
                 r.markTime = now;
                 r.markDone = t.done;
             }
-            s = who + ". " + Names.size(t.done) + " of " + Names.size(t.total) + (r.rate > 0 ? ", " + Names.size((long) r.rate) + "/s" : "");
-        } else if (done) s = (t.incoming ? "Received from " : "Sent to ") + t.peer + ". " + Names.size(t.total);
-        else if (paused) s = "Paused at " + Names.size(t.done) + ". It continues when " + t.peer + " is back on the Wi-Fi.";
+            s = who + ". " + Engine.size(t.done) + " of " + Engine.size(t.total) + (r.rate > 0 ? ", " + Engine.size((long) r.rate) + "/s" : "");
+        } else if (done) s = (t.incoming ? "Received from " : "Sent to ") + t.peer + ". " + Engine.size(t.total);
+        else if (paused) s = "Paused at " + Engine.size(t.done) + ". It continues when " + t.peer + " is back on the Wi-Fi.";
         else if (t.state.equals("connecting")) s = who + ". Connecting…";
         else s = t.error.contains(t.peer) ? t.error : who + ". " + t.error;
         r.info.setText(s);
         r.info.setTextColor(getColor(done ? R.color.good : t.state.equals("failed") ? R.color.pull : R.color.soft));
+        boolean over = false;
+        for (Engine.Transfer j : app.jobs.values()) over |= j.finished();
+        clear.setVisibility(over ? View.VISIBLE : View.GONE);
         boolean open = done && t.incoming && !t.saved.isEmpty(), retry = t.finished() && !done && app.engine.canRetry(t.id);
         r.act.setVisibility(open || retry || !t.finished() ? View.VISIBLE : View.GONE);
         r.act.setText(open ? t.saved.size() == 1 ? "Open" : "Show" : retry ? "Retry" : "Cancel");
@@ -491,10 +503,20 @@ public final class MainActivity extends Activity implements App.Screen {
         });
     }
 
+    /** The list lives in memory only, and this empties it early. */
+    private void clearList() {
+        for (Engine.Transfer t : new ArrayList<>(app.jobs.values())) if (t.finished()) {
+            app.jobs.remove(t.id);
+            Row r = rows.remove(t.id);
+            if (r != null) log.removeView(r.box);
+        }
+        clear.setVisibility(View.GONE);
+    }
+
     private void open(Engine.Transfer t) {
         try {
             if (t.saved.size() == 1) {
-                Uri u = (Uri) t.saved.get(0);
+                Uri u = Uri.parse(t.saved.get(0));
                 startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(u, getContentResolver().getType(u)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
                 return;
             }

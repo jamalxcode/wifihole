@@ -33,6 +33,7 @@ main{position:relative;flex:1;min-height:270px;overflow:auto}
 #staged{display:flex;align-items:center;gap:8px;margin:0 20px 8px;padding:8px 8px 8px 14px;background:var(--ink);color:var(--paper);border-radius:8px;font-weight:600}
 #staged span{flex:1;min-width:0}
 #staged button{color:inherit}
+#clear{background:var(--sheet);border-radius:0;padding:8px;font-size:13.5px}
 #log{max-height:36%;overflow:auto;background:var(--sheet);border-top:1.5px solid var(--rule)}
 .job{display:grid;grid-template-columns:1fr auto;gap:0 12px;align-items:center;padding:11px 14px 11px 20px;border-bottom:1px solid var(--rule)}
 .job:last-child{border-bottom:0}

@@ -15,8 +15,26 @@ type Item struct {
 	Name string // relative, forward slashes
 	Size int64
 	Time int64 // last change, so a changed file is never resumed
-	Path string
+	Open func() (*os.File, error)
 }
+
+// fileItem opens a file on disk, but only if it is still the one that was offered.
+func fileItem(name, path string, st os.FileInfo) Item {
+	size, at := st.Size(), st.ModTime().UnixMilli()
+	return Item{name, size, at, func() (*os.File, error) {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		if now, err := f.Stat(); err != nil || now.Size() != size || now.ModTime().UnixMilli() != at {
+			f.Close()
+			return nil, errChanged
+		}
+		return f, nil
+	}}
+}
+
+var errChanged = errors.New("changed")
 
 // collect turns dropped files and folders into a flat list. Links are not followed.
 func collect(paths []string) ([]Item, error) {
@@ -32,7 +50,7 @@ func collect(paths []string) ([]Item, error) {
 			if !st.Mode().IsRegular() {
 				return nil, fmt.Errorf("%s is not a normal file", base)
 			}
-			out = append(out, Item{base, st.Size(), st.ModTime().UnixMilli(), p})
+			out = append(out, fileItem(base, p, st))
 			continue
 		}
 		err = filepath.WalkDir(p, func(q string, d fs.DirEntry, err error) error {
@@ -50,7 +68,7 @@ func collect(paths []string) ([]Item, error) {
 			if err != nil {
 				return err
 			}
-			out = append(out, Item{base + "/" + filepath.ToSlash(rel), fi.Size(), fi.ModTime().UnixMilli(), q})
+			out = append(out, fileItem(base+"/"+filepath.ToSlash(rel), q, fi))
 			return nil
 		})
 		if err != nil {

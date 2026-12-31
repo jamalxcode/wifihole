@@ -43,6 +43,11 @@ func (c *Circle) copy() *Circle {
 	return &n
 }
 
+func (c *Circle) has(fp string) bool { _, ok := c.Members[fp]; return ok }
+
+// paired says whether there is anybody else in it.
+func (c *Circle) paired() bool { return c != nil && len(c.Members) > 1 }
+
 func (c *Circle) gone(fp string) bool { return has(c.Removed, fp) }
 
 func has(l []string, s string) bool {
@@ -240,6 +245,16 @@ func (e *Engine) Remove(fp string) error {
 		e.mu.Unlock()
 		return nil
 	}
+	if len(e.circle.Members) <= 2 && e.circle.has(fp) {
+		// It was the only other device. Without a circle nothing can get in, and either side
+		// can simply pair again.
+		e.circle = nil
+		e.peers = map[string]*Peer{}
+		err := e.saveCircle()
+		e.mu.Unlock()
+		e.sendDevices()
+		return err
+	}
 	old := e.circle.Key
 	e.circle.Epoch++
 	e.circle.Key = hex.EncodeToString(random(32))
@@ -265,6 +280,7 @@ func (e *Engine) Remove(fp string) error {
 // Leave forgets every paired device and starts over with a new identity.
 func (e *Engine) Leave() error {
 	_ = os.Remove(filepath.Join(e.dir, "identity.pem"))
+	_ = os.Remove(filepath.Join(e.dir, "identity.txt"))
 	c, err := loadIdentity(e.dir)
 	if err != nil {
 		return err

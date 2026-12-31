@@ -174,14 +174,21 @@ function onTransfer(t) {
   const old = jobs.get(t.id);
   if (old && old.seq >= t.seq) return;
   if (old && old.state === "active") { t.mark = old.mark; t.rate = old.rate; }
-  jobs.set(t.id, t); row(t); progressRings(); redraw();
+  jobs.set(t.id, t); row(t); progressRings(); redraw(); showClear();
 }
+
+const showClear = () => $("clear").hidden = ![...jobs.values()].some(over);
+$("clear").onclick = () => {
+  api.ClearList();
+  for (const j of [...jobs.values()]) if (over(j)) { jobs.delete(j.id); const r = document.getElementById("j" + j.id); if (r) r.remove(); }
+  showClear();
+};
 
 /* pairing */
 function showPair(p) {
   const was = pair.stage; pair = p;
   if (p.stage === "off") { if ($("pairing").open) $("pairing").close(); return; }
-  const text = { looking: ["Pair a device", p.found.length ? "Choose your other device." : "On your other device, open Wifihole and choose Pair a device too. It will show up here."],
+  const text = { looking: ["Pair a device", p.found.length ? "Choose your other device. Its name shows once you're connected." : "On your other device, open Wifihole and choose Pair a device too. It will show up here."],
     code: ["Is this the number on \u2068" + p.peer + "\u2069 too?", "If both screens show the same number, they are talking straight to each other."],
     waiting: ["Now confirm on \u2068" + p.peer + "\u2069", "Choose Yes, pair there as well."],
     done: ["Paired with \u2068" + p.peer + "\u2069", "That's it. From now on, files between them arrive without asking."],

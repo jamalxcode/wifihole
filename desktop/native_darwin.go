@@ -4,6 +4,7 @@ package main
 #cgo LDFLAGS: -framework Cocoa
 void wifiholeServices(void);
 void wifiholeAttention(void);
+void wifiholeStayAwake(int on);
 */
 import "C"
 
@@ -33,6 +34,15 @@ func wifiholeFiles(s *C.char) {
 			servicesApp.front()
 		}()
 	}
+}
+
+// stayAwake keeps the Mac from going to sleep in the middle of a transfer.
+func stayAwake(on bool) {
+	n := C.int(0)
+	if on {
+		n = 1
+	}
+	C.wifiholeStayAwake(n)
 }
 
 func attention() { C.wifiholeAttention() }

@@ -1,49 +1,40 @@
 name: Build Wifihole
 on:
-  push: { branches: [main], paths-ignore: ['**.md'] }
+  push: { branches: [main], paths-ignore: ['**.md', 'docs/**'] }
   workflow_dispatch: {}
 permissions: { contents: read }
 concurrency: { group: build, cancel-in-progress: true }
-env: { WAILS: v2.17.7 }
 
 jobs:
-  engines:
+  engine:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version: '1.26', cache: false }
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
-      - run: cd desktop && go test -race ./core
-      - run: tests/run.sh
-        timeout-minutes: 20
+        with: { go-version-file: desktop/go.mod, cache-dependency-path: desktop/go.sum }
+      - run: build/build.sh test
 
   desktop:
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { os: macos-latest, platform: darwin/universal, out: mac }
-          - { os: windows-latest, platform: windows/amd64, out: windows }
+      matrix: { include: [ { os: macos-latest, out: mac }, { os: windows-latest, out: windows } ] }
     runs-on: ${{ matrix.os }}
-    defaults: { run: { shell: bash, working-directory: desktop } }
+    defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version: '1.26', cache: false }
-      - run: go install github.com/wailsapp/wails/v2/cmd/wails@$WAILS
-      - run: go vet .
-      - run: wails build -clean -trimpath -platform ${{ matrix.platform }}
-      - run: go test .
+        with: { go-version-file: desktop/go.mod, cache-dependency-path: desktop/go.sum }
+      - run: cd desktop && go vet . && go test .
+      - run: NO_INSTALL=1 build/build.sh ${{ matrix.out }}
       - if: matrix.out == 'mac'
-        run: bash ../tests/mac.sh
+        run: NO_INSTALL=1 build/build.sh windows && bash tests/mac.sh
       - if: matrix.out == 'windows'
         shell: pwsh
-        run: ../tests/windows.ps1
+        run: tests/windows.ps1
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: '${{ matrix.out }}', path: out }
+        with: { name: '${{ matrix.out }}', path: dist }
 
   android:
     runs-on: ubuntu-latest
@@ -52,17 +43,13 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: '17' }
       - uses: actions/setup-go@v5
-        with: { go-version: '1.26', cache: false }
+        with: { go-version-file: desktop/go.mod, cache-dependency-path: desktop/go.sum }
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.9' }
-      - name: Make a throwaway signing key
-        run: mkdir -p android/signing && keytool -genkeypair -keystore android/signing/test.p12 -storetype PKCS12 -storepass testing -alias wifihole -keyalg RSA -keysize 2048 -validity 365 -dname CN=test
-      - run: cd android && gradle --no-daemon assembleRelease lintRelease
-      - run: mkdir -p out && cp android/app/build/outputs/apk/release/app-release.apk out/Wifihole-android-test.apk
+      - run: LINT=1 build/build.sh android
       - run: cd desktop && go build -o /tmp/whtest ./cmd/whtest
       - run: echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with: { api-level: 34, target: google_apis, arch: x86_64, profile: pixel_6, disable-animations: false, script: bash tests/phone.sh }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: android, path: out }
+        with: { name: android, path: dist }

@@ -3,6 +3,7 @@ package core
 import (
 	"net"
 	"strings"
+	"time"
 )
 
 var skipIfaces = []string{"utun", "tun", "tap", "wg", "ppp", "ipsec", "tailscale", "zt", "docker", "veth", "vethernet", "br-", "vmnet", "vboxnet", "llw", "awdl"}
@@ -10,6 +11,18 @@ var skipIfaces = []string{"utun", "tun", "tap", "wg", "ppp", "ipsec", "tailscale
 // localNets lists the IPv4 networks this computer is directly attached to.
 // VPN tunnels and virtual adapters are left out on purpose.
 func (e *Engine) localNets() []*net.IPNet {
+	e.netMu.Lock()
+	defer e.netMu.Unlock()
+	if time.Since(e.netAt) > 1500*time.Millisecond { // asked for every packet, so remember it briefly
+		e.nets, e.netAt = e.scanNets(), time.Now()
+	}
+	return e.nets
+}
+
+func (e *Engine) scanNets() []*net.IPNet {
+	if e.phone != nil {
+		return phoneNets(e.phone.Networks())
+	}
 	var out []*net.IPNet
 	ifs, err := net.Interfaces()
 	if err != nil {

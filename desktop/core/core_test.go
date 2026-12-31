@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
@@ -34,12 +35,12 @@ func TestNamesCannotEscape(t *testing.T) {
 	for _, n := range []string{"../../evil.txt", "/etc/passwd", `C:\Windows\x.dll`, `..\..\y`, "..", "", "a/../../b", "CON.txt", "x\u202Egpj.exe", "a:b", ".incoming/x", strings.Repeat("ص", 300) + ".pdf", "nul"} {
 		files = append(files, fileInfo{n, 0, 0})
 	}
-	j, err := openJob(in, strings.Repeat("a", 64), files)
+	j, err := openDiskJob(in, strings.Repeat("a", 64), files)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for range files {
-		if err := j.open(0); err != nil {
+		if _, err := j.open(0); err != nil {
 			t.Fatal(err)
 		}
 		if err := j.finish(); err != nil {
@@ -71,6 +72,14 @@ type box struct {
 }
 
 func boot(t *testing.T, dir, name string, port int, others ...int) *box {
+	b := prepare(t, dir, name, port, others...)
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func prepare(t *testing.T, dir, name string, port int, others ...int) *box {
 	b := &box{t: t, port: port, dir: dir}
 	e, err := New(filepath.Join(dir, "conf"), Events{
 		Transfer: func(x Transfer) {
@@ -91,9 +100,6 @@ func boot(t *testing.T, dir, name string, port int, others ...int) *box {
 	e.TestMode(port, others)
 	e.SetFolder(filepath.Join(dir, "in"))
 	e.SetName(name)
-	if err := e.Start(); err != nil {
-		t.Fatal(err)
-	}
 	t.Cleanup(e.Close)
 	return b
 }
@@ -133,7 +139,7 @@ func pairUp(t *testing.T, a, b *box, yesA, yesB bool) {
 	t.Helper()
 	a.PairStart()
 	b.PairStart()
-	bn := b.Settings().Name
+	bn := kindName(osName()) // names are never announced in the open
 	id := ""
 	until(t, "found "+bn, func() bool {
 		for _, d := range a.pairState().Found {
@@ -170,17 +176,39 @@ func (b *box) online(o *box) bool {
 
 func file(t *testing.T, name string, n int) string {
 	p := filepath.Join(t.TempDir(), name)
-	os.WriteFile(p, bytes.Repeat(random(1<<16), n/(1<<16)+1)[:n], 0o600)
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	block := random(1 << 20)
+	for i := 0; n > 0; i++ {
+		block[0], block[1] = byte(i), byte(i>>8) // so that no two pieces are the same
+		k := min(n, len(block))
+		f.Write(block[:k])
+		n -= k
+	}
 	return p
 }
 
 func same(t *testing.T, a, b string) {
 	t.Helper()
-	x, _ := os.ReadFile(a)
-	y, err := os.ReadFile(b)
-	if err != nil || !bytes.Equal(x, y) {
-		t.Error("files differ", err)
+	x, e1 := digestOf(a)
+	y, e2 := digestOf(b)
+	if e1 != nil || e2 != nil || x != y {
+		t.Error("files differ", e1, e2)
 	}
+}
+
+func digestOf(p string) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	return hex.EncodeToString(h.Sum(nil)), err
 }
 
 func TestPairOnceThenThirdJoins(t *testing.T) {
@@ -489,7 +517,6 @@ func TestCircleMerge(t *testing.T) {
 	if _, err := hex.DecodeString(p.Key); err != nil {
 		t.Error(err)
 	}
-	_ = io.EOF
 }
 
 // While pairing, a device found once must stay on the list even if broadcasts don't get through.

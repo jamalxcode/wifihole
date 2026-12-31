@@ -1,0 +1,51 @@
+#!/bin/bash
+# Builds Wifihole on this computer.
+#   build/build.sh            everything this computer can build
+#   build/build.sh mac        only one: mac, windows or android
+#   build/build.sh dev        opens the app and updates it while you edit
+#   build/build.sh test       runs the engine tests
+set -e
+. "$(dirname "$0")/common.sh"
+need_go
+OUT="$ROOT/dist"; mkdir -p "$OUT"; T=$SECONDS
+
+tools() {
+  [ "$(uname)" != Darwin ] || xcode-select -p >/dev/null 2>&1 || { xcode-select --install; fail "Apple's command line tools are being installed. Run this again when that has finished."; }
+  "$(go env GOPATH)/bin/wails" version 2>/dev/null | grep -q "$WAILS" && return
+  say "Getting Wails, only the first time"; go install "github.com/wailsapp/wails/v2/cmd/wails@$WAILS"
+}
+wails_() { (cd "$ROOT/desktop" && "$(go env GOPATH)/bin/wails" "$@"); }
+
+mac() {
+  tools; say "Building for Mac"
+  local arch=darwin/universal; [ -z "$FAST" ] || arch="darwin/$(go env GOARCH)"
+  wails_ build -clean -trimpath -platform "$arch"
+  local app="$ROOT/desktop/build/bin/Wifihole.app"
+  codesign --force --deep --sign - "$app"
+  ditto -c -k --keepParent "$app" "$OUT/Wifihole-mac.zip"
+  if [ -z "$NO_INSTALL" ]; then
+    osascript -e 'tell application id "company.sala.wifihole" to quit' >/dev/null 2>&1 || true
+    for i in 1 2 3 4 5; do pgrep -x Wifihole >/dev/null || break; sleep 1; done
+    ditto "$app" /Applications/Wifihole.app && open /Applications/Wifihole.app && say "Installed in Applications and opened"
+  fi
+}
+windows() {
+  tools; say "Building for Windows"
+  wails_ build -trimpath -platform windows/amd64
+  cp "$ROOT/desktop/build/bin/Wifihole.exe" "$OUT/Wifihole-windows.exe"
+}
+android() { bash "$ROOT/build/android.sh"; }
+
+case "${1:-all}" in
+  mac) mac ;;
+  windows) windows ;;
+  android) android ;;
+  dev) tools; wails_ dev; exit ;;
+  test) cd "$ROOT/desktop" && exec go test -race ./core ;;
+  all)
+    [ "$(uname)" != Darwin ] || mac
+    windows
+    android || say "The Android app wasn't built. The reason is just above." ;;
+  *) fail "Choose mac, windows, android, dev or test." ;;
+esac
+say "Done in $((SECONDS - T)) seconds"; ls -lh "$OUT"

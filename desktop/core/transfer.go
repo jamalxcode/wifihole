@@ -21,6 +21,7 @@ type live struct {
 	last  time.Time
 	over  chan struct{} // closed when the goroutine behind it has finished
 	key   string
+	from  string // the sender's id for it
 }
 
 // parked is an incoming transfer whose sender disappeared.
@@ -33,7 +34,16 @@ type parked struct {
 // outbox remembers what a transfer was, for Retry.
 type outbox struct {
 	peer  string
-	paths []string
+	items func() ([]Item, error)
+	at    time.Time
+}
+
+func forget(m map[string]time.Time) {
+	for k, t := range m {
+		if time.Since(t) > time.Hour {
+			delete(m, k)
+		}
+	}
 }
 
 func titleOf(files []fileInfo) string {
@@ -153,6 +163,8 @@ func explain(r refusal, name string) (state, text string) {
 		return "stopped", name + " cancelled it."
 	case "space":
 		return "failed", name + " is short of storage. Free up " + bytesText(r.need) + " there, then retry."
+	case "duplicate":
+		return "failed", name + " is already receiving these same files."
 	case "storage":
 		return "failed", name + " couldn't save the files to its storage."
 	case "changed":
@@ -185,7 +197,7 @@ func (e *Engine) Cancel(id string) {
 	}
 	e.mu.Unlock()
 	if p != nil {
-		dropJob(p.folder, p.key)
+		e.dropJob(p.folder, p.key)
 		e.emit(p.t)
 	}
 	if l == nil {
@@ -204,7 +216,17 @@ func (e *Engine) Cancel(id string) {
 
 // Send starts sending files or folders to one of my devices and returns the transfer's id.
 func (e *Engine) Send(peerID string, paths []string) (string, error) {
-	return e.send(hex.EncodeToString(random(8)), peerID, paths)
+	return e.send(newID(), peerID, func() ([]Item, error) { return collect(paths) })
+}
+
+func newID() string { return hex.EncodeToString(random(8)) }
+
+// CanRetry says whether Retry would do anything.
+func (e *Engine) CanRetry(id string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, ok := e.sent[id]
+	return ok
 }
 
 // Retry sends the same things again. Whatever already arrived is not sent twice.
@@ -216,11 +238,11 @@ func (e *Engine) Retry(id string) error {
 	if !ok || busy {
 		return nil
 	}
-	_, err := e.send(id, o.peer, o.paths)
+	_, err := e.send(id, o.peer, o.items)
 	return err
 }
 
-func (e *Engine) send(id, peerID string, paths []string) (string, error) {
+func (e *Engine) send(id, peerID string, find func() ([]Item, error)) (string, error) {
 	e.mu.Lock()
 	p := e.peers[peerID]
 	name := "that device"
@@ -233,7 +255,7 @@ func (e *Engine) send(id, peerID string, paths []string) (string, error) {
 	if p == nil {
 		return "", errors.New(name + " isn't on this Wi-Fi right now. Open Wifihole there first.")
 	}
-	items, err := collect(paths)
+	items, err := find()
 	if err != nil {
 		return "", err
 	}
@@ -245,7 +267,14 @@ func (e *Engine) send(id, peerID string, paths []string) (string, error) {
 	}
 	l := &live{t: Transfer{ID: id, Dir: "out", Peer: p.Name, PeerID: p.ID, Title: titleOf(files), Count: len(files), Total: total, State: "connecting"}}
 	e.mu.Lock()
-	e.sent[id] = outbox{peerID, paths}
+	if len(e.sent) > 100 {
+		for k, o := range e.sent {
+			if time.Since(o.at) > time.Hour && e.live[k] == nil {
+				delete(e.sent, k)
+			}
+		}
+	}
+	e.sent[id] = outbox{peerID, find, time.Now()}
 	e.mu.Unlock()
 	e.begin(l)
 	go func() {
@@ -291,7 +320,8 @@ func (e *Engine) runSend(l *live, p Peer, items []Item, files []fileInfo) {
 			e.update(l, func(t *Transfer) { t.State = "paused" })
 		}
 		at := time.Now()
-		time.Sleep(time.Second)
+		time.Sleep(500 * time.Millisecond)
+		go e.shout("hello", false) // ask now, instead of waiting for its next announcement
 		for {
 			if e.stopping(l) {
 				return
@@ -330,7 +360,7 @@ func (e *Engine) attempt(l *live, p Peer, items []Item, files []fileInfo, again 
 	defer c.Close()
 	e.setConn(l, c)
 	_ = c.SetDeadline(time.Now().Add(idleLimit))
-	if b, err := frame(message{Files: files, Again: again}); err != nil {
+	if b, err := frame(message{Files: files, Again: again, Send: l.t.ID}); err != nil {
 		return false, err
 	} else if _, err := c.Write(b); err != nil {
 		return false, broken
@@ -346,7 +376,7 @@ func (e *Engine) attempt(l *live, p Peer, items []Item, files []fileInfo, again 
 	if at < 0 || at > len(items) || off < 0 || at < len(items) && off > items[at].Size || at == len(items) && off != 0 {
 		return false, errors.New("the other device answered in a way that makes no sense")
 	}
-	if off > 0 && !sameTail(items[at].Path, off, m.Tail) {
+	if off > 0 && !sameTail(items[at], off, m.Tail) {
 		off = 0
 	}
 	if writeMsg(c, message{Go: true, File: at, Offset: off}) != nil {
@@ -417,8 +447,8 @@ func (e *Engine) attempt(l *live, p Peer, items []Item, files []fileInfo, again 
 	}
 }
 
-func sameTail(path string, end int64, want string) bool {
-	f, err := os.Open(path)
+func sameTail(it Item, end int64, want string) bool {
+	f, err := it.Open()
 	if err != nil {
 		return false
 	}
@@ -430,14 +460,13 @@ func sameTail(path string, end int64, want string) bool {
 // sendFile sends pieces, each with its length in front. A length of zero means a message
 // follows instead, which is how the sender can say that it cancelled.
 func (e *Engine) sendFile(l *live, c net.Conn, it Item, off int64, buf []byte) (moved bool, err error) {
-	f, err := os.Open(it.Path)
-	if err != nil {
+	f, err := it.Open()
+	if errors.Is(err, errChanged) {
+		return false, refusal{"changed", 0}
+	} else if err != nil {
 		return false, refusal{"unreadable", 0}
 	}
 	defer f.Close()
-	if st, err := f.Stat(); err != nil || st.Size() != it.Size || st.ModTime().UnixMilli() != it.Time {
-		return false, refusal{"changed", 0}
-	}
 	if _, err := f.Seek(off, io.SeekStart); err != nil {
 		return false, refusal{"unreadable", 0}
 	}
@@ -470,6 +499,21 @@ func say(c *tls.Conn, reason string, need int64) {
 	}
 }
 
+// alive watches a transfer for a moment to see whether it is really moving.
+func (e *Engine) alive(l *live) bool {
+	at := func() (int64, bool) { e.mu.Lock(); defer e.mu.Unlock(); return l.t.Done, l.ended }
+	start, _ := at()
+	for i := 0; i < 15; i++ {
+		time.Sleep(200 * time.Millisecond)
+		if now, ended := at(); ended {
+			return false
+		} else if now != start {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *Engine) receive(c *tls.Conn, fp, name string) {
 	_ = c.SetDeadline(time.Now().Add(idleLimit))
 	offer, err := readMsg(c, maxFrame)
@@ -492,12 +536,28 @@ func (e *Engine) receive(c *tls.Conn, fp, name string) {
 	folder := e.set.Folder
 	was, no := e.refused[key]
 	before := e.live[id]
+	got, have := e.arrived[key]
 	if !offer.Again {
 		delete(e.refused, key)
 	}
+	forget(e.refused)
+	forget(e.arrived)
 	e.mu.Unlock()
 	if no && offer.Again && time.Since(was) < waitBack+time.Minute {
 		say(c, "cancelled", 0)
+		return
+	}
+	if have && offer.Again && before == nil && time.Since(got) < waitBack+time.Minute {
+		// Everything is here already. Only the last word got lost, so say it again.
+		if writeMsg(c, message{File: len(offer.Files)}) == nil {
+			if g, err := readMsg(c, 4096); err == nil && g.Go {
+				_ = writeMsg(c, message{Done: true})
+			}
+		}
+		return
+	}
+	if before != nil && before.from != offer.Send && e.alive(before) {
+		say(c, "duplicate", 0) // sent twice, and the first one is doing fine
 		return
 	}
 	if before != nil { // the same transfer over a connection that just died
@@ -513,48 +573,55 @@ func (e *Engine) receive(c *tls.Conn, fp, name string) {
 	e.mu.Lock()
 	delete(e.parked, id)
 	e.mu.Unlock()
-	l := &live{conn: c, key: key, t: Transfer{ID: id, Dir: "in", Peer: name, PeerID: fp, Title: titleOf(offer.Files), Count: len(offer.Files), Total: total, State: "connecting"}}
+	l := &live{conn: c, key: key, from: offer.Send, t: Transfer{ID: id, Dir: "in", Peer: name, PeerID: fp, Title: titleOf(offer.Files), Count: len(offer.Files), Total: total, State: "connecting"}}
 	e.begin(l)
 	defer close(l.over)
 
-	j, err := openJob(folder, key, offer.Files)
+	j, err := e.openJob(folder, key, offer.Files)
 	if err != nil {
 		say(c, "storage", 0)
 		e.fail(l, err)
 		return
 	}
 	off, tail := j.offset()
-	free, err := freeSpace(folder)
+	next, have0 := j.at()
+	free, err := e.freeSpace(folder)
 	e.mu.Lock()
 	if e.testFree > 0 {
 		free = e.testFree
 	}
 	e.mu.Unlock()
-	if need := total - j.have - off + 50e6 - free; err == nil && need > 0 {
-		j.close(j.have+off == 0)
+	if need := total - have0 - off + 50e6 - free; err == nil && need > 0 {
+		j.close(have0+off == 0)
 		say(c, "space", need)
 		e.fail(l, errors.New("not enough storage here. Free up "+bytesText(need)+", then send it again"))
 		return
 	}
-	if writeMsg(c, message{File: j.next, Offset: off, Tail: tail}) != nil {
+	if writeMsg(c, message{File: next, Offset: off, Tail: tail}) != nil {
 		j.close(false)
 		e.park(l, folder)
 		return
 	}
 	g, err := readMsg(c, 4096)
-	if err != nil || !g.Go || g.File != j.next || g.Offset != 0 && g.Offset != off {
+	if err != nil || !g.Go || g.File != next || g.Offset != 0 && g.Offset != off {
 		j.close(false)
 		e.park(l, folder)
 		return
 	}
-	e.update(l, func(t *Transfer) { t.State, t.Done, t.Resumed = "active", j.have+g.Offset, j.have+g.Offset })
-	err = e.take(l, c, j, g.Offset)
+	e.update(l, func(t *Transfer) { t.State, t.Done, t.Resumed = "active", have0+g.Offset, have0+g.Offset })
+	err = e.take(l, c, j, offer.Files, g.Offset)
 	var no2 refusal
 	switch {
 	case err == nil:
+		e.mu.Lock()
+		e.arrived[key] = time.Now()
+		e.mu.Unlock()
 		_ = c.SetDeadline(time.Now().Add(idleLimit))
+		if e.testBeforeDone != nil {
+			e.testBeforeDone(c)
+		}
 		_ = writeMsg(c, message{Done: true})
-		kept := j.kept
+		kept := j.results()
 		j.close(true)
 		e.update(l, func(t *Transfer) { t.State, t.Done, t.Paths = "done", t.Total, kept })
 	case e.stopping(l):
@@ -574,7 +641,7 @@ func (e *Engine) receive(c *tls.Conn, fp, name string) {
 	}
 }
 
-func (e *Engine) take(l *live, c net.Conn, j *job, off int64) error {
+func (e *Engine) take(l *live, c net.Conn, j job, files []fileInfo, off int64) error {
 	gone := lost{"lost"}
 	buf := make([]byte, chunk)
 	read := func(b []byte) error {
@@ -582,11 +649,12 @@ func (e *Engine) take(l *live, c net.Conn, j *job, off int64) error {
 		_, err := io.ReadFull(c, b)
 		return err
 	}
-	for j.next < len(j.files) {
-		if err := j.open(off); err != nil {
+	for i, _ := j.at(); i < len(files); i++ {
+		w, err := j.open(off)
+		if err != nil {
 			return err
 		}
-		for left := j.files[j.next].Size - off; left > 0; {
+		for left := files[i].Size - off; left > 0; {
 			var h [4]byte
 			if read(h[:]) != nil {
 				return gone
@@ -604,7 +672,7 @@ func (e *Engine) take(l *live, c net.Conn, j *job, off int64) error {
 			if read(buf[:n]) != nil {
 				return gone
 			}
-			if _, err := j.part.Write(buf[:n]); err != nil {
+			if _, err := w.Write(buf[:n]); err != nil {
 				return err
 			}
 			left -= n

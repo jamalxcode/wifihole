@@ -1,6 +1,7 @@
 package core
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/binary"
@@ -29,6 +30,7 @@ type message struct {
 	State  *Circle    `json:"state,omitempty"`
 	Files  []fileInfo `json:"files,omitempty"`
 	Again  bool       `json:"again,omitempty"` // reconnecting by itself
+	Send   string     `json:"send,omitempty"`  // the sender's own id for this transfer
 	File   int        `json:"file,omitempty"`
 	Offset int64      `json:"offset,omitempty"`
 	Tail   string     `json:"tail,omitempty"`
@@ -110,8 +112,36 @@ const (
 	gatePair   = 2
 )
 
-func dial(addr string, port int) (net.Conn, error) {
-	return net.DialTimeout("tcp4", net.JoinHostPort(addr, strconv.Itoa(port)), 6*time.Second)
+func (e *Engine) dial(addr string, port int) (net.Conn, error) {
+	d := net.Dialer{Timeout: 6 * time.Second}
+	tries := 1
+	if e.phone != nil { // one that has just joined the Wi-Fi may not be able to use it yet
+		tries, d.Timeout = 4, 2500*time.Millisecond
+	}
+	var err error
+	for i := 0; i < tries; i++ {
+		d.Control = nil
+		if i%2 == 0 {
+			d.Control = e.control
+		}
+		var c net.Conn
+		if c, err = d.Dial("tcp4", net.JoinHostPort(addr, strconv.Itoa(port))); err == nil {
+			return e.wrap(c), nil
+		}
+		if i < tries-1 {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	return nil, err
+}
+
+func (e *Engine) wrap(c net.Conn) net.Conn {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.testWrap != nil {
+		return e.testWrap(c)
+	}
+	return c
 }
 
 // knock answers the question every listener asks before it shows anything about itself.
@@ -135,7 +165,7 @@ func (e *Engine) connect(p Peer, kind string) (*tls.Conn, error) {
 	if !onLAN(net.ParseIP(p.Addr), e.localNets()) {
 		return nil, lost{p.Name + " isn't on this Wi-Fi"}
 	}
-	raw, err := dial(p.Addr, p.Port)
+	raw, err := e.dial(p.Addr, p.Port)
 	if err != nil {
 		return nil, lost{"couldn't reach " + p.Name + ". Check that Wifihole is open there and that a firewall isn't blocking it"}
 	}
@@ -143,7 +173,11 @@ func (e *Engine) connect(p Peer, kind string) (*tls.Conn, error) {
 	cert, me, name := e.me()
 	c := tls.Client(raw, tlsConfig(cert))
 	broken := lost{"couldn't make a secure connection to " + p.Name}
-	if knock(raw, gateMember, p.key) != nil || c.Handshake() != nil {
+	if err := knock(raw, gateMember, p.key); err != nil {
+		raw.Close()
+		return nil, broken
+	}
+	if err := c.Handshake(); err != nil {
 		raw.Close()
 		return nil, broken
 	}
@@ -181,9 +215,9 @@ func (e *Engine) syncWith(p Peer) {
 	}
 }
 
-func (e *Engine) listenTCP() {
+func (e *Engine) listenTCP(l net.Listener) {
 	for {
-		c, err := e.tcp.Accept()
+		c, err := l.Accept()
 		if err != nil {
 			if errors.Is(err, net.ErrClosed) {
 				return
@@ -192,31 +226,38 @@ func (e *Engine) listenTCP() {
 			continue
 		}
 		// Refused before a single byte is read if it isn't from this Wi-Fi.
-		if !onLAN(c.RemoteAddr().(*net.TCPAddr).IP, e.localNets()) {
+		ip := c.RemoteAddr().(*net.TCPAddr).IP
+		if !onLAN(ip, e.localNets()) {
 			c.Close()
 			continue
 		}
+		from := ip.String()
 		e.mu.Lock()
-		busy := e.pending >= 8 || e.circle == nil && e.pair == nil
+		// The limit for each address keeps one device from holding every place in the queue.
+		busy := e.pending >= 16 || e.byAddr[from] >= 6 || e.circle == nil && e.pair == nil
 		if !busy {
 			e.pending++
+			e.byAddr[from]++
 		}
 		e.mu.Unlock()
 		if busy {
 			c.Close()
 			continue
 		}
-		go e.greet(c)
+		go e.greet(e.wrap(c), from)
 	}
 }
 
-func (e *Engine) greet(raw net.Conn) {
+func (e *Engine) greet(raw net.Conn, from string) {
 	held := true
 	release := func() {
 		if held {
 			held = false
 			e.mu.Lock()
 			e.pending--
+			if e.byAddr[from]--; e.byAddr[from] <= 0 {
+				delete(e.byAddr, from)
+			}
 			e.mu.Unlock()
 		}
 	}
@@ -243,7 +284,7 @@ func (e *Engine) greet(raw net.Conn) {
 	}
 	key := ""
 	for _, k := range e.circleCopy().keys() {
-		if string(derive(k, "gate", hex.EncodeToString(q))) == string(a[1:]) {
+		if hmac.Equal(derive(k, "gate", hex.EncodeToString(q)), a[1:]) {
 			key = k
 			break
 		}
@@ -254,7 +295,7 @@ func (e *Engine) greet(raw net.Conn) {
 	cert, me, name := e.me()
 	c := tls.Server(raw, tlsConfig(cert))
 	defer c.Close()
-	if c.Handshake() != nil {
+	if err := c.Handshake(); err != nil {
 		return
 	}
 	fp, err := peerFingerprint(c)

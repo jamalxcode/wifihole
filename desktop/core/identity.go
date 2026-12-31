@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -15,6 +16,8 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 )
 
@@ -38,6 +41,9 @@ func loadIdentity(dir string) (tls.Certificate, error) {
 		if c, err := tls.X509KeyPair(b, b); err == nil {
 			return c, nil
 		}
+	}
+	if c, ok := oldPhoneIdentity(dir, path); ok {
+		return c, nil
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -69,6 +75,28 @@ func loadIdentity(dir string) (tls.Certificate, error) {
 	return tls.X509KeyPair(out, out)
 }
 
+// oldPhoneIdentity converts the file that version 2.0 for Android used.
+func oldPhoneIdentity(dir, path string) (tls.Certificate, bool) {
+	old := filepath.Join(dir, "identity.txt")
+	b, err := os.ReadFile(old)
+	if err != nil {
+		return tls.Certificate{}, false
+	}
+	l := strings.Fields(string(b))
+	if len(l) != 2 {
+		return tls.Certificate{}, false
+	}
+	c, e1 := base64.StdEncoding.DecodeString(l[0])
+	k, e2 := base64.StdEncoding.DecodeString(l[1])
+	out := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k})...)
+	pair, err := tls.X509KeyPair(out, out)
+	if e1 != nil || e2 != nil || err != nil || writeAtomic(path, out) != nil {
+		return tls.Certificate{}, false
+	}
+	_ = os.Remove(old)
+	return pair, true
+}
+
 func loadSettings(dir string) Settings {
 	var s Settings
 	if b, err := os.ReadFile(filepath.Join(dir, "settings.json")); err == nil {
@@ -87,10 +115,36 @@ func saveSettings(dir string, s Settings) error {
 
 func writeAtomic(path string, b []byte) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync() // a power cut must not leave an empty file, or the pairing would be lost
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	return rename(tmp, path)
+}
+
+// rename tries for a few seconds, because virus scanners on Windows briefly lock new files.
+func rename(from, to string) error {
+	var err error
+	for i := 0; i < 20; i++ {
+		if err = os.Rename(from, to); err == nil || !os.IsPermission(err) && runtime.GOOS != "windows" {
+			return err
+		}
+		if _, gone := os.Stat(from); gone != nil {
+			return err
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return err
 }
 
 // tlsConfig: TLS 1.3 only, both sides must present a certificate. There is no certificate

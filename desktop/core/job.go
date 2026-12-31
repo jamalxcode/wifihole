@@ -10,17 +10,58 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
 const (
-	keepParts = 3 * 24 * time.Hour
+	keepParts = 24 * time.Hour
 	tailSize  = 1 << 20
 )
 
-// job is one incoming transfer on disk. Finished files move to their final place at once;
+// job is one incoming transfer: what is here already, and where the rest goes.
+type job interface {
+	at() (next int, have int64)
+	offset() (int64, string)
+	open(offset int64) (io.Writer, error)
+	finish() error
+	results() []string
+	close(drop bool) // keeps the unfinished file for later unless drop is set
+}
+
+func (e *Engine) openJob(folder, key string, files []fileInfo) (job, error) {
+	if e.phone != nil {
+		return openPhoneJob(e.phone, e.dir, key, files)
+	}
+	return openDiskJob(folder, key, files)
+}
+
+func (e *Engine) dropJob(folder, key string) {
+	if e.phone != nil {
+		dropPhoneJob(e.phone, phoneNotes(e.dir, key))
+		return
+	}
+	_ = os.RemoveAll(filepath.Join(folder, ".incoming", key[:24]))
+}
+
+func (e *Engine) cleanJobs(folder string) {
+	if e.phone != nil {
+		cleanPhoneJobs(e.phone, e.dir)
+		return
+	}
+	cleanDiskJobs(folder)
+}
+
+func (e *Engine) freeSpace(folder string) (int64, error) {
+	if e.phone != nil {
+		return e.phone.Free(), nil
+	}
+	return freeSpace(folder)
+}
+
+// diskJob is an incoming transfer on a computer. Finished files move to their final place at once;
 // the unfinished one waits in .incoming, so a broken transfer continues where it stopped.
-type job struct {
+type diskJob struct {
 	root, dir string
 	files     []fileInfo
 	next      int // first file that isn't finished
@@ -47,13 +88,13 @@ func jobKey(sender string, files []fileInfo) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func openJob(root, key string, files []fileInfo) (*job, error) {
-	j := &job{root: root, dir: filepath.Join(root, ".incoming", key[:24]), files: files, tops: map[string]string{}}
+func openDiskJob(root, key string, files []fileInfo) (*diskJob, error) {
+	j := &diskJob{root: root, dir: filepath.Join(root, ".incoming", key[:24]), files: files, tops: map[string]string{}}
 	if err := os.MkdirAll(j.dir, 0o755); err != nil {
 		return nil, err
 	}
 	hideFolder(filepath.Join(root, ".incoming"))
-	p := filepath.Join(j.dir, "log")
+	p := filepath.Join(j.dir, "progress")
 	if b, err := os.ReadFile(p); err == nil {
 		s := bufio.NewScanner(bytes.NewReader(b))
 		s.Buffer(nil, 1<<20)
@@ -80,11 +121,14 @@ func openJob(root, key string, files []fileInfo) (*job, error) {
 	return j, nil
 }
 
-func (j *job) partPath() string { return filepath.Join(j.dir, "part"+strconv.Itoa(j.next)) }
+func (j *diskJob) at() (int, int64)  { return j.next, j.have }
+func (j *diskJob) results() []string { return j.kept }
+
+func (j *diskJob) partPath() string { return filepath.Join(j.dir, "part"+strconv.Itoa(j.next)) }
 
 // offset says how much of the unfinished file is here, with a fingerprint of its last
 // megabyte so the sender can confirm that it is still the same file.
-func (j *job) offset() (int64, string) {
+func (j *diskJob) offset() (int64, string) {
 	if j.next >= len(j.files) {
 		return 0, ""
 	}
@@ -113,30 +157,33 @@ func tailHash(r io.ReaderAt, end int64) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func (j *job) open(offset int64) error {
+func (j *diskJob) open(offset int64) (io.Writer, error) {
 	f, err := os.OpenFile(j.partPath(), os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err = f.Truncate(offset); err == nil {
 		_, err = f.Seek(offset, io.SeekStart)
 	}
 	if err != nil {
 		f.Close()
-		return err
+		return nil, err
 	}
 	j.part = f
-	return nil
+	return f, nil
 }
 
 // finish moves the completed file into place. Nothing that is already there is replaced.
-func (j *job) finish() error {
+func (j *diskJob) finish() error {
 	if err := j.part.Close(); err != nil {
 		return err
 	}
 	from := j.partPath()
 	j.part = nil
 	parts := cleanPath(j.files[j.next].Name)
+	if strings.EqualFold(parts[0], ".incoming") { // that one is ours, and it gets cleaned out
+		parts[0] = "_incoming"
+	}
 	l := jobLine{I: j.next}
 	var final string
 	if len(parts) == 1 {
@@ -155,7 +202,7 @@ func (j *job) finish() error {
 		}
 		final = uniquePath(final)
 	}
-	if err := os.Rename(from, final); err != nil {
+	if err := rename(from, final); err != nil {
 		return err
 	}
 	if t := j.files[j.next].Time; t > 0 {
@@ -173,8 +220,7 @@ func (j *job) finish() error {
 	return nil
 }
 
-// close keeps the unfinished file for later unless drop is set.
-func (j *job) close(drop bool) {
+func (j *diskJob) close(drop bool) {
 	if j.part != nil {
 		j.part.Close()
 	}
@@ -185,9 +231,7 @@ func (j *job) close(drop bool) {
 	}
 }
 
-func dropJob(root, key string) { _ = os.RemoveAll(filepath.Join(root, ".incoming", key[:24])) }
-
-func cleanJobs(root string) {
+func cleanDiskJobs(root string) {
 	top := filepath.Join(root, ".incoming")
 	l, _ := os.ReadDir(top)
 	for _, d := range l {

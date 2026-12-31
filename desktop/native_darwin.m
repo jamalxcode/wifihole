@@ -23,6 +23,22 @@ void wifiholeServices(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         [NSApp setServicesProvider:[[WifiholeService alloc] init]];
         NSUpdateDynamicServices();
+        // Without this macOS slows a hidden app down so much that other devices lose sight of it.
+        static id<NSObject> listening;
+        if (!listening) listening = [[[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"Ready to receive files"] retain];
+    });
+}
+
+void wifiholeStayAwake(int on) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static id<NSObject> moving;
+        if (on && !moving) {
+            moving = [[[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityUserInitiated | NSActivityIdleSystemSleepDisabled reason:@"Moving files"] retain];
+        } else if (!on && moving) {
+            [[NSProcessInfo processInfo] endActivity:moving];
+            [moving release];
+            moving = nil;
+        }
     });
 }
 

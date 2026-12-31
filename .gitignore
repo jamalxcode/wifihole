@@ -10,3 +10,6 @@ android/signing/
 *.p12
 *.jks
 *.keystore
+android/app/libs/
+private/
+dist/

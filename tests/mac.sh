@@ -1,10 +1,10 @@
 #!/bin/bash
 # Installs the built app on a Mac and uses it the way Finder would.
 set -ex
-APP=build/bin/Wifihole.app; OUT=../out; mkdir -p $OUT
-codesign --force --deep --sign - $APP; codesign --verify --deep --strict $APP
+cd "$(dirname "$0")/.."; APP=desktop/build/bin/Wifihole.app; OUT=dist
+ditto -x -k dist/Wifihole-mac.zip /tmp/unzipped; APP=/tmp/unzipped/Wifihole.app
+codesign --verify --deep --strict $APP
 lipo -archs $APP/Contents/MacOS/Wifihole; plutil -lint $APP/Contents/Info.plist
-ditto -c -k --keepParent $APP $OUT/Wifihole-mac.zip
 ditto $APP /Applications/Wifihole.app
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Wifihole.app
 /System/Library/CoreServices/pbs -update || true

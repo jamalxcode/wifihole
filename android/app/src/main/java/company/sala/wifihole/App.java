@@ -15,15 +15,11 @@ import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 import android.provider.Settings;
-import android.util.Log;
-import company.sala.wifihole.core.Engine;
-import company.sala.wifihole.core.Names;
 import java.io.File;
 import java.io.IOException;
-import java.net.DatagramSocket;
-import java.net.Socket;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,7 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** Owns the engine, and decides when it runs. */
-public final class App extends Application implements Engine.Events, Engine.Binder {
+public final class App extends Application implements Engine.Listener {
     interface Screen {
         void devices(List<Engine.Device> d);
         void transfer(Engine.Transfer t);
@@ -48,13 +44,14 @@ public final class App extends Application implements Engine.Events, Engine.Bind
     final Map<String, Engine.Transfer> jobs = new LinkedHashMap<>();
     Engine engine;
     /** Files waiting for the user to choose a device. */
-    List<Engine.Source> staged = new ArrayList<>();
+    List<Outgoing> staged = new ArrayList<>();
     /** The device that a file picker was opened for. */
     String target;
     Engine.PairState pair = new Engine.PairState();
     String notice = "", fatal = "";
     private Screen screen;
     private volatile Network wifi;
+    private long awakeAt;
     private WifiManager.MulticastLock hear;
     private WifiManager.WifiLock fast;
     private PowerManager.WakeLock awake;
@@ -76,9 +73,8 @@ public final class App extends Application implements Engine.Events, Engine.Bind
         String name = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
         if (name == null || name.trim().isEmpty()) name = Build.MODEL;
         try {
-            engine = new Engine(new File(getFilesDir(), "wifihole"), name, "android", new Downloads(this), this, this);
+            engine = new Engine(this, new File(getFilesDir(), "wifihole").getPath(), name, this);
         } catch (Exception e) {
-            Log.e("Wifihole", "start", e);
             fatal = "Wifihole couldn't start: " + e.getMessage();
             return;
         }
@@ -86,8 +82,8 @@ public final class App extends Application implements Engine.Events, Engine.Bind
         getSystemService(ConnectivityManager.class).registerNetworkCallback(
                 new NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET).build(),
                 new ConnectivityManager.NetworkCallback() {
-                    @Override public void onAvailable(Network net) { wifi = net; engine.networkChanged(); }
-                    @Override public void onLost(Network net) { if (net.equals(wifi)) { wifi = null; engine.networkChanged(); } }
+                    @Override public void onAvailable(Network net) { wifi = net; work.execute(engine::networkChanged); }
+                    @Override public void onLost(Network net) { if (net.equals(wifi)) { wifi = null; work.execute(engine::networkChanged); } }
                 });
     }
 
@@ -111,7 +107,7 @@ public final class App extends Application implements Engine.Events, Engine.Bind
         if (engine == null) return;
         hear.acquire();
         work.execute(() -> {
-            try { engine.start(); } catch (IOException e) { main.post(() -> notice("Couldn't use the network: " + e.getMessage())); }
+            try { engine.start(); } catch (Exception e) { main.post(() -> notice("Couldn't use the network: " + e.getMessage())); }
         });
     }
 
@@ -136,26 +132,20 @@ public final class App extends Application implements Engine.Events, Engine.Bind
             KeepAlive.starting = true;
             try { startForegroundService(new Intent(this, KeepAlive.class)); } catch (RuntimeException e) {
                 KeepAlive.starting = false;
-                Log.w("Wifihole", "can't keep running", e);
             }
         }
     }
 
     // ---- sockets stay on the Wi-Fi, even when mobile data is the phone's default
 
-    @Override public void bind(DatagramSocket s) {
+    @Override public void bind(int fd) {
         Network n = wifi;
-        if (n != null) try { n.bindSocket(s); } catch (IOException e) { Log.w("Wifihole", "bind", e); }
-    }
-
-    @Override public void bind(Socket s) {
-        Network n = wifi;
-        if (n != null) try { n.bindSocket(s); } catch (IOException e) { Log.w("Wifihole", "bind", e); }
+        if (n != null) try (ParcelFileDescriptor f = ParcelFileDescriptor.fromFd(fd)) { n.bindSocket(f.getFileDescriptor()); } catch (IOException e) { /* the engine tries without it too */ }
     }
 
     // ---- news from the engine, moved to the main thread
 
-    @Override public void devices(List<Engine.Device> d) { main.post(() -> { if (screen != null) screen.devices(engine.devices()); }); }
+    @Override public void devices() { main.post(() -> { if (screen != null) screen.devices(engine.devices()); }); }
 
     @Override public void notice(String s) { main.post(() -> { notice = s; if (screen != null) screen.notice(s); }); }
 
@@ -180,16 +170,18 @@ public final class App extends Application implements Engine.Events, Engine.Bind
                     main.postDelayed(rest, 5_000);
                 }
             }
+            if (t.state.equals("active") && System.currentTimeMillis() - awakeAt > 300_000) { awakeAt = System.currentTimeMillis(); awake.acquire(3_600_000); } // renew for very long transfers
             if (screen != null) screen.transfer(t);
         });
     }
 
     private void tell(Engine.Transfer t) {
         if (t.state.equals("stopped")) return;
+        // Android keeps a history of notifications, so they name neither the file nor the device.
         boolean done = t.state.equals("done");
-        getSystemService(NotificationManager.class).notify(t.id.hashCode() | 2, note(DONE)
-                .setContentTitle(done ? (t.incoming ? "Received " : "Sent ") + t.title : t.title + " didn't finish")
-                .setContentText(!done ? t.error : t.incoming ? "From " + t.peer + ". Saved in Downloads, Wifihole." : "To " + t.peer + ".").build());
+        getSystemService(NotificationManager.class).notify(t.incoming ? 2 : 3, note(DONE)
+                .setContentTitle(done ? t.incoming ? "Files received" : "Files sent" : "A transfer didn't finish")
+                .setContentText("Open Wifihole to see.").build());
     }
 
     Notification.Builder note(String channel) {
