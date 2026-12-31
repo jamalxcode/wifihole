@@ -1,7 +1,7 @@
-name: Build Wifihole
-on:
-  push: { branches: [main], paths-ignore: ['**.md', 'docs/**'] }
-  workflow_dispatch: {}
+# Builds happen on your own computer with build/build.sh. This is an optional check that runs
+# only when started by hand, under Actions.
+name: Check on GitHub
+on: { workflow_dispatch: {} }
 permissions: { contents: read }
 concurrency: { group: build, cancel-in-progress: true }
 
