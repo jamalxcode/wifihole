@@ -1,2 +1,2 @@
-A separate key for each pair of devices, tied to their hardware. Pair your devices once more afterwards. On Android: uninstall the old app first, then install this one from the README.
-مفتاح منفصل لكل جهازين ومرتبط بعتادهما. أعد إقران أجهزتك مرة واحدة بعد التحديث. على أندرويد: أزل التطبيق القديم أولًا ثم ثبّت هذا من صفحة README.
+Fixes: removing a device now stops its transfers at once, sending again right after a cancel works, and leaving the app while it reads files no longer closes it with an error. Your devices stay paired.
+إصلاحات: إزالة جهاز توقف عمليات النقل معه فورًا، وإعادة الإرسال بعد الإلغاء مباشرة تعمل، ومغادرة التطبيق أثناء قراءة الملفات لا تغلقه بخطأ. تبقى أجهزتك مقترنة.

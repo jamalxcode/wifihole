@@ -25,7 +25,7 @@ import (
 )
 
 // Version is this app's version. wails.json and android/app/build.gradle must say the same.
-const Version = "2.6.0"
+const Version = "2.6.1"
 
 // PublicKey checks the signature. The secret half exists only on the owner's Mac.
 var PublicKey = "un4tB/6Ft8dfv2h/jk/ig/HwFeieuBK2AOWKHwrJ+Lc="
