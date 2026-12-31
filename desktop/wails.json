@@ -5,5 +5,5 @@
   "frontend:install": "",
   "frontend:build": "",
   "author": { "name": "Jamal Faisal Almutawa" },
-  "info": { "companyName": "sala.company", "productName": "Wifihole", "productVersion": "2.2.0", "comments": "Send files between your own devices on the same Wi-Fi" }
+  "info": { "companyName": "sala.company", "productName": "Wifihole", "productVersion": "2.3.0", "comments": "Send files between your own devices on the same Wi-Fi" }
 }

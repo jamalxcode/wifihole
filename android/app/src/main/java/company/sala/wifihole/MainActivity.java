@@ -555,7 +555,7 @@ public final class MainActivity extends Activity implements App.Screen {
 
         Row() {
             box.setGravity(Gravity.CENTER_VERTICAL);
-            box.setPadding(px(16), px(10), px(12), px(10));
+            box.setPadding(px(14), px(6), px(10), px(6));
             LinearLayout.LayoutParams q = lp(px(44), px(44), 0);
             q.setMarginEnd(px(12));
             pic.setImageTintList(ColorStateList.valueOf(getColor(R.color.soft)));
@@ -574,17 +574,16 @@ public final class MainActivity extends Activity implements App.Screen {
             LinearLayout.LayoutParams p = lp(0, WRAP, 1);
             p.setMarginEnd(px(10));
             box.addView(l, p);
-            acts.setOrientation(LinearLayout.VERTICAL);
             box.addView(acts);
         }
     }
 
     private static String left(double s) {
         if (s < 5) return Words.t("A few seconds left");
-        if (s < 55) return Words.t("About {0} seconds left", (int) Math.ceil(s / 5) * 5);
+        if (s < 55) return Words.t("{0} s left", (int) Math.ceil(s / 5) * 5);
         if (s < 90) return Words.t("About a minute left");
-        if (s < 3300) return Words.t("About {0} minutes left", Math.round(s / 60));
-        return s < 5400 ? Words.t("About an hour left") : Words.t("About {0} hours left", Math.round(s / 3600));
+        if (s < 3300) return Words.t("{0} min left", Math.round(s / 60));
+        return s < 5400 ? Words.t("About an hour left") : Words.t("{0} h left", Math.round(s / 3600));
     }
 
     private void row(Engine.Transfer t) {
@@ -627,8 +626,8 @@ public final class MainActivity extends Activity implements App.Screen {
         }
         double secs = active && r.rate > 0 ? (t.total - t.done) / r.rate : -1;
         if (going) s = Words.t("Stopping…");
-        else if (active) s = who + "\n" + Words.t("{0} of {1}", Engine.size(t.done), Engine.size(t.total)) + "\n" + (secs < 0 ? "" : left(secs));
-        else if (done) s = Words.t(t.incoming ? "Received" : "Sent") + " " + Words.t(t.incoming ? "from {0}" : "to {0}", peer) + ". " + Engine.size(t.total);
+        else if (active) s = Words.t("{0} of {1}", Engine.size(t.done), Engine.size(t.total)) + (Words.arabic ? "، " : ", ") + (secs < 0 ? who : left(secs));
+        else if (done) s = Words.t(t.incoming ? "{0} from {1}" : "{0} sent to {1}", Engine.size(t.total), peer);
         else if (paused) s = Words.t("Paused at {0}. It continues when {1} is back on the Wi-Fi.", Engine.size(t.done), peer);
         else if (t.state.equals("connecting")) s = who + ". " + Words.t("Connecting…");
         else s = t.error.contains(t.peer) ? Words.e(t.error) : who + ". " + Words.e(t.error);
@@ -644,8 +643,10 @@ public final class MainActivity extends Activity implements App.Screen {
         if (!want.isEmpty()) for (String w : want.split(",")) {
             Button b = button(Words.t(w), false);
             b.setOnClickListener(v -> act(w, t.id));
-            LinearLayout.LayoutParams p = lp(FILL, WRAP, 0);
-            if (r.acts.getChildCount() > 0) p.topMargin = px(6);
+            b.setTextSize(15);
+            b.setPadding(px(11), 0, px(11), 0);
+            LinearLayout.LayoutParams p = lp(WRAP, WRAP, 0);
+            if (r.acts.getChildCount() > 0) p.setMarginStart(px(6));
             r.acts.addView(b, p);
         }
     }

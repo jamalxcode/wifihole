@@ -66,10 +66,12 @@ const trouble = e => notice(e && e.message || e, true);
 /* The well: rings and spokes of the classic wormhole diagram. */
 const TAU = Math.PI * 2;
 function shape() {
-  const w = $("space").clientWidth, h = $("space").clientHeight, room = h - 40; // the hint sits below
-  const rx = Math.min(w / 2 - 70, 420, room * .95), top = 52, below = 84;
-  const ry = Math.max(50, Math.min((room - top - below) / 2, rx * .8));
-  return { w, h, cx: w / 2, cy: top + ry + Math.max(0, (room - top - below - 2 * ry) / 2), rx, ry, deep: Math.min(ry * .72, 150), hole: Math.max(30, rx * .17) };
+  // everything grows with the window, so a small one stays usable and a large one isn't empty
+  const w = $("space").clientWidth, h = $("space").clientHeight, room = h - ($("hint").hidden ? 4 : 26);
+  const big = Math.round(Math.max(52, Math.min(88, h * .2, w * .19))), names = peers.some(p => !p.online) ? 40 : 24;
+  const top = big / 2 + 4, below = big / 2 + names, rx = Math.max(80, Math.min(w / 2 - 54, 420, room * 1.1));
+  const ry = Math.max(34, Math.min((room - top - below) / 2, rx * .8));
+  return { w, h, cx: w / 2, cy: top + ry + Math.max(0, (room - top - below - 2 * ry) / 2), rx, ry, deep: Math.min(ry * .72, 150), hole: Math.max(22, rx * .16), big };
 }
 const at = (s, k, a) => ({ x: s.cx + s.rx * k * Math.cos(a), y: s.cy + s.ry * k * Math.sin(a) + s.deep * Math.pow(1 - k, 2.6) });
 const angle = (i, n) => (n === 1 ? -Math.PI / 2 : n === 2 ? Math.PI + i * Math.PI : -Math.PI / 2 + i * TAU / n);
@@ -129,14 +131,15 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redraw);
 let wormTimer;
 function worm(way) {
   if (!peers.length || peers.length > 6 || document.hidden || !$("worm").hidden && way === "out") return;
-  const w = $("worm");
+  const w = $("worm"), s = shape();
+  if (peers.length !== 2 && mouth(s).y - (s.cy - s.ry) - s.big / 2 - 22 < 50) return; // no room to come out
   w.hidden = false; w.className = ""; seatWorm(); void w.offsetWidth; w.className = way;
   clearTimeout(wormTimer); wormTimer = setTimeout(() => { w.hidden = true; }, way === "in" ? 3250 : 1950);
 }
 function seatWorm() {
   const s = shape(), m = mouth(s), w = $("worm"), img = w.firstElementChild;
   // with one device or three and more, one sits at the top: stay below its name
-  const h = Math.max(84, Math.min(m.y - 8, 210, peers.length === 2 ? 210 : m.y - (s.cy - s.ry) - 72)), wide = h * WORM.ratio, left = m.x - wide * WORM.body;
+  const h = Math.max(64, Math.min(m.y - 4, 210, peers.length === 2 ? 210 : m.y - (s.cy - s.ry) - s.big / 2 - 22)), wide = h * WORM.ratio, left = m.x - wide * WORM.body;
   // the body is a third of the picture; the mouth of the well must hold it
   Object.assign(w.style, { left: "0", top: "0", width: s.w + "px", height: m.y + m.ry + "px" });
   Object.assign(img.style, { height: h + "px", left: left + "px", transformOrigin: WORM.body * 100 + "% 100%" });
@@ -147,11 +150,12 @@ const WORM = { ratio: 418 / 460, body: .335 };
 
 function place() {
   const s = shape(), many = peers.length > 6;
+  $("ring").style.setProperty("--d", (many ? 60 : s.big) + "px");
   $("ring").classList.toggle("many", many); $("space").classList.toggle("many", many);
   [...$("ring").children].forEach((b, i) => {
     if (many) { b.style.left = b.style.top = ""; return; }
     const p = at(s, 1, angle(i, peers.length));
-    b.style.left = Math.max(68, Math.min(s.w - 68, p.x)) + "px"; b.style.top = Math.max(50, p.y) + "px";
+    b.style.left = Math.max(52, Math.min(s.w - 52, p.x)) + "px"; b.style.top = Math.max(s.big / 2 + 2, p.y) + "px";
   });
 }
 
@@ -194,8 +198,9 @@ function showHint() {
   const t = dragging ? hovered() ? T("Drop to send to {0}", iso(hovered().name)) : T("Drop on a device")
     : !on.length ? T("Your devices aren't on this Wi-Fi right now. Open Wifihole on them.")
     : staged.length ? T("Click the device to send to.")
-    : state.learned ? "" : T("Click a device to choose files. You can also drop files, or paste with {0}.", pasteKey());
-  h.hidden = !peers.length || peers.length > 6 && !dragging || !t; h.textContent = t;
+    : state.learned ? "" : T("Click a device, drop files, or paste with {0}.", pasteKey());
+  const was = h.hidden; h.hidden = !peers.length || peers.length > 6 && !dragging || !t; h.textContent = t;
+  if (was !== h.hidden) { place(); redraw(); }
   $("seen").textContent = !peers.length ? T("Not paired yet") : on.length === 1 ? T("1 device ready") : T("{0} devices ready", on.length);
 }
 function showMe() { $("name").textContent = state.name || "Wifihole"; showHint(); }
@@ -244,7 +249,7 @@ function hoverAt(x, y) {
   if (on.length > 1) for (const d of $("ring").children) {
     if (d.classList.contains("off")) continue;
     const r = d.querySelector("i").getBoundingClientRect(), far = Math.hypot(x - r.x - r.width / 2, y - r.y - r.height / 2);
-    if (far < best) { best = far; id = d.dataset.id; }
+    if (far < Math.min(best, r.width * 1.05)) { best = far; id = d.dataset.id; }
   }
   return id;
 }
@@ -290,10 +295,10 @@ function leftText(j) {
   const s = left(j);
   if (s == null) return "";
   if (s < 5) return T("A few seconds left");
-  if (s < 55) return T("About {0} seconds left", Math.ceil(s / 5) * 5);
+  if (s < 55) return T("{0} s left", Math.ceil(s / 5) * 5);
   if (s < 90) return T("About a minute left");
-  if (s < 3300) return T("About {0} minutes left", Math.round(s / 60));
-  return s < 5400 ? T("About an hour left") : T("About {0} hours left", Math.round(s / 3600));
+  if (s < 3300) return T("{0} min left", Math.round(s / 60));
+  return s < 5400 ? T("About an hour left") : T("{0} h left", Math.round(s / 3600));
 }
 const stopping = new Map(); // cancelled, but Undo still works
 function cancel(j) {
@@ -318,6 +323,7 @@ function row(j) {
     r.dataset.pic = "1";
     api.Thumb(j.id).then(t => { if (t) { const i = el("img"); i.src = t; i.alt = ""; r.firstChild.replaceChildren(i); } }, () => {});
   }
+  r.title = (j.dir === "in" ? T("From {0}", j.peer) : T("To {0}", j.peer)) + "\n" + j.title;
   const going = stopping.has(j.id) && !over(j), who = iso(j.peer);
   if (over(j) && stopping.has(j.id)) { clearTimeout(stopping.get(j.id)); stopping.delete(j.id); }
   r.className = "job " + (["done", "failed", "paused"].includes(j.state) ? j.state : "");
@@ -327,9 +333,9 @@ function row(j) {
   const target = j.dir === "in" ? T("From {0}", who) : T("To {0}", who);
   if (going) p.textContent = T("Stopping…");
   else if (j.state === "connecting") p.textContent = target + ". " + T("Connecting…");
-  else if (j.state === "active") { speed(j); p.replaceChildren(target + ". " + T("{0} of {1}", size(j.done), size(j.total)), el("br"), leftText(j) || "\u00a0"); }
+  else if (j.state === "active") { speed(j); p.textContent = T("{0} of {1}", size(j.done), size(j.total)) + (state.lang === "ar" ? "، " : ", ") + (leftText(j) || target); }
   else if (j.state === "paused") p.textContent = T("Paused at {0}. It continues when {1} is back on the Wi-Fi.", size(j.done), who);
-  else if (j.state === "done") p.replaceChildren(el("em", "", j.dir === "in" ? T("Received") : T("Sent")), " " + (j.dir === "in" ? T("from {0}", who) : T("to {0}", who)) + ". " + size(j.total));
+  else if (j.state === "done") p.textContent = j.dir === "in" ? T("{0} from {1}", size(j.total), who) : T("{0} sent to {1}", size(j.total), who);
   else p.textContent = j.error.includes(j.peer) ? E(j.error) : target + ". " + E(j.error);
   const want = going ? ["Undo"] : !over(j) ? ["Cancel"] : j.state === "done" ? j.dir === "in" ? j.paths && j.paths.length === 1 && j.count === 1 ? ["Open", "Show"] : ["Show"] : [] : j.dir === "out" ? ["Retry"] : [];
   // keep the same buttons while progress ticks, so a click always lands
@@ -399,7 +405,7 @@ async function tryPref(f, where = "prefError") {
   await reload(); fillPrefs();
 }
 function fillPrefs() {
-  $("prefName").value = state.name; $("prefFolder").textContent = state.folder; $("prefLogin").checked = state.login; $("prefMenu").checked = state.menu;
+  $("prefName").value = state.name; $("prefFolder").textContent = state.folder.replace(/^\/Users\/[^/]+(?=\/)/, "~"); $("prefFolder").title = state.folder; $("prefLogin").checked = state.login; $("prefMenu").checked = state.menu;
   $("prefLang").value = state.chosen; $("prefSound").checked = !state.quiet;
   $("menuBox").hidden = state.platform !== "windows"; $("menuMac").hidden = state.platform !== "darwin";
   $("openMine").hidden = !peers.length; $("mineCount").textContent = peers.length;

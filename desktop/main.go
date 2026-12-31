@@ -50,10 +50,10 @@ func main() {
 	a.take(sendArgs(os.Args[1:]))
 	err = wails.Run(&options.App{
 		Title:             title,
-		Width:             520,
-		Height:            780,
-		MinWidth:          420,
-		MinHeight:         620,
+		Width:             400,
+		Height:            540,
+		MinWidth:          340,
+		MinHeight:         420,
 		WindowStartState:  start,
 		HideWindowOnClose: goruntime.GOOS == "darwin",
 		AssetServer:       &assetserver.Options{Assets: assets},

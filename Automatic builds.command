@@ -18,10 +18,10 @@ echo
 read -r -p "Switch it on? Type y and press Return: " a
 [ "$a" = y ] || [ "$a" = Y ] || { echo "Nothing was changed."; end; }
 mkdir -p "$HOME/Library/LaunchAgents" dist
-: > build/request
+[ -f build/request ] || : > build/request # one that is waiting already is built at once
 rm -f "$P"
 /usr/libexec/PlistBuddy -c "Add :Label string $ID" -c "Add :ProgramArguments array" -c "Add :ProgramArguments:0 string /bin/bash" \
-  -c "Add :WatchPaths array" -c "Add :StartInterval integer 120" -c "Add :ProcessType string Interactive" "$P" >/dev/null
+  -c "Add :WatchPaths array" -c "Add :RunAtLoad bool true" -c "Add :StartInterval integer 120" -c "Add :ProcessType string Interactive" "$P" >/dev/null
 # plutil takes the paths as they are, spaces included
 plutil -insert ProgramArguments.1 -string "$ROOT/build/auto.sh" "$P" && plutil -insert WatchPaths.0 -string "$ROOT/build/request" "$P" && plutil -lint "$P" >/dev/null || { rm -f "$P"; echo "Couldn't write the helper's settings."; end; }
 if launchctl bootstrap "$ME" "$P"; then date > dist/auto-on; echo; echo "Automatic builds are ON. Double-click this file again to switch them off."
