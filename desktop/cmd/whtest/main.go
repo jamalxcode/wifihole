@@ -1,4 +1,5 @@
-// whtest runs the engine without a window, for the automated tests.
+// whtest runs the engine without a window, for the automated tests. With both ports 0 it uses
+// the real network, to test with a phone.
 //
 //	whtest DIR NAME UDPPORT TARGETPORT pair [PICK]        pair with whoever is looking; PICK starts it
 //	whtest DIR NAME UDPPORT TARGETPORT run                receive until stopped
@@ -66,7 +67,9 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	e.TestMode(port, []int{target})
+	if port != 0 {
+		e.TestMode(port, []int{target})
+	}
 	_ = e.SetFolder(a[1] + "/in")
 	_ = e.SetName(a[2])
 	if err := e.Start(); err != nil {

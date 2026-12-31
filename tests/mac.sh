@@ -1,16 +1,24 @@
 #!/bin/bash
-# Installs the built app on a Mac and uses it the way Finder would.
-set -ex
-cd "$(dirname "$0")/.."; APP=desktop/build/bin/Wifihole.app; OUT=dist
-ditto -x -k dist/Wifihole-mac.zip /tmp/unzipped; APP=/tmp/unzipped/Wifihole.app
-codesign --verify --deep --strict $APP
-lipo -archs $APP/Contents/MacOS/Wifihole; plutil -lint $APP/Contents/Info.plist
-ditto $APP /Applications/Wifihole.app
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Wifihole.app
-/System/Library/CoreServices/pbs -update || true
-open /Applications/Wifihole.app; sleep 12
-echo one > "/tmp/first file.txt"; echo two > /tmp/second.txt
-osascript -l JavaScript -e 'ObjC.import("AppKit"); const b=$.NSPasteboard.pasteboardWithUniqueName; b.clearContents; b.writeObjects($([$.NSURL.fileURLWithPath("/tmp/first file.txt"),$.NSURL.fileURLWithPath("/tmp/second.txt")])); const ok=$.NSPerformService($("Send with Wifihole"),b); console.log("SERVICE "+ok); if(!ok) throw "service failed"'
-sleep 3; screencapture -x $OUT/screen-mac.png || true
-/System/Library/CoreServices/pbs -dump_pboard 2>/dev/null | grep -i -A3 -B8 wifihole | head -40 || true
-pgrep -x Wifihole; lsof -nP -iUDP:47810
+# Checks the built Mac app and the copy that runs on this Mac. Changes nothing.
+#   build/build.sh mactest
+cd "$(dirname "$0")/.."; F=0; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+ok() { if [ "$1" = 0 ]; then echo "ok   $2"; else echo "FAIL $2"; F=1; fi; }
+V="$(sed -n 's/^const Version = "\(.*\)"/\1/p' desktop/update/update.go)"
+ditto -x -k dist/Wifihole-mac.zip "$T"; A="$T/Wifihole.app"; I=/Applications/Wifihole.app
+codesign --verify --deep --strict "$A"; ok $? "the signature is whole"
+[ "$(lipo -archs "$A/Contents/MacOS/Wifihole" | tr ' ' '\n' | sort | xargs)" = "arm64 x86_64" ]; ok $? "for Apple silicon and Intel"
+plutil -lint -s "$A/Contents/Info.plist"; ok $? "Info.plist"
+[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$A/Contents/Info.plist")" = "$V" ]; ok $? "version $V"
+H="$A/Contents/MacOS/wifihole-enclave"
+[ "$(echo works | "$H" seal "$T/k" 2>/dev/null | "$H" open "$T/k" 2>/dev/null)" = works ]; ok $? "the Secure Enclave seals and opens"
+cmp -s "$A/Contents/MacOS/Wifihole" "$I/Contents/MacOS/Wifihole"; ok $? "the installed app is this build"
+P="$(pgrep -x Wifihole | head -1)"; [ -n "$P" ]; ok $? "it is running"
+if [ -n "$P" ]; then
+  U="$(lsof -nP -a -p "$P" -iUDP 2>/dev/null | grep -o ':[0-9]*' | tr -d : | sort -un | xargs)"
+  ! echo " $U " | grep -q ' 47810 '; ok $? "the pairing port is closed (unless you are pairing now)"
+  # Besides those, one port that macOS picks at each start: the one the app speaks from.
+  B=0; O=0; for u in $U; do [ "$u" = 47810 ] || { [ "$u" -ge 20000 ] && [ "$u" -lt 45000 ]; } || O=$((O+1)); done; [ $O -le 1 ] || B=1; ok $B "no fixed port is open, only: ${U:-none}"
+  D="$HOME/Library/Application Support/Wifihole"
+  for f in me.pem book.json; do [ ! -f "$D/$f" ] || { [ "$(head -c 17 "$D/$f")" = WIFIHOLE-SEALED-1 ] && [ "$(stat -f %Lp "$D/$f")" = 600 ]; }; ok $? "$f is sealed, and only you can read it"; done
+fi
+[ $F = 0 ] && echo "The Mac app passed." ; exit $F

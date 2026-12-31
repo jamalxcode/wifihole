@@ -1,6 +1,7 @@
 // Command release writes update2.json for the downloads branch, signed with the owner's key.
 //
 //	release key FILE                              makes a new key and prints the public half
+//	release check FOLDER                          checks update2.json and the installers in FOLDER
 //	release FILE FOLDER NOTES                     signs the installers in FOLDER; NOTES is a file with a line in English and one in Arabic
 package main
 
@@ -9,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,6 +36,35 @@ func main() {
 		must(err)
 		must(os.WriteFile(a[1], []byte(base64.StdEncoding.EncodeToString(key.Seed())+"\n"), 0o600))
 		fmt.Println(base64.StdEncoding.EncodeToString(pub))
+		return
+	}
+	if len(a) == 2 && a[0] == "check" {
+		var s update.Signed
+		var n update.News
+		b, err := os.ReadFile(filepath.Join(a[1], "update2.json"))
+		must(err)
+		must(json.Unmarshal(b, &s))
+		pub, err := base64.StdEncoding.DecodeString(update.PublicKey)
+		must(err)
+		news, err := base64.StdEncoding.DecodeString(s.News)
+		must(err)
+		sig, err := base64.StdEncoding.DecodeString(s.Sig)
+		must(err)
+		if len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, news, sig) {
+			must(fmt.Errorf("the signature is wrong"))
+		}
+		must(json.Unmarshal(news, &n))
+		if n.Version != update.Version || len(n.Files) != 3 {
+			must(fmt.Errorf("it is for version %s with %d files", n.Version, len(n.Files)))
+		}
+		for _, f := range n.Files {
+			b, err := os.ReadFile(filepath.Join(a[1], filepath.Base(f.Name)))
+			must(err)
+			if h := sha256.Sum256(b); int64(len(b)) != f.Size || hex.EncodeToString(h[:]) != f.SHA256 {
+				must(fmt.Errorf("%s isn't the file that was signed", f.Name))
+			}
+		}
+		fmt.Println("signed, and the files match:", n.Version)
 		return
 	}
 	if len(a) != 3 {

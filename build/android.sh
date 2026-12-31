@@ -32,14 +32,15 @@ if [ -z "$JAVA_HOME" ]; then
   say "Getting Java 17, only the first time"; brew install openjdk@17
   export JAVA_HOME="$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home"
 fi
-NDK="$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
+WANT=28.2.13676358 # always the same one, so an update of Android Studio changes nothing here
+NDK="$ANDROID_HOME/ndk/$WANT"; [ -d "$NDK" ] || NDK=
 if [ -z "$NDK" ] || [ ! -d "$ANDROID_HOME/platforms/android-34" ]; then
-  [ -n "$M" ] || fail "Android's build tools are incomplete. In Android Studio open Settings > Android SDK > SDK Tools, tick NDK (Side by side), and run this again."
+  [ -n "$M" ] || fail "Android's build tools are incomplete. In Android Studio open Settings > Android SDK > SDK Tools, tick Show Package Details, then NDK $WANT, and run this again."
   say "Google asks you to accept its licences first. Read them and type y."
   "$M" --sdk_root="$ANDROID_HOME" --licenses
   say "Getting Android's build tools, only the first time (about 1 GB)"
-  "$M" --sdk_root="$ANDROID_HOME" "platforms;android-34" "build-tools;34.0.0" "ndk;28.2.13676358"
-  NDK="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)"
+  "$M" --sdk_root="$ANDROID_HOME" "platforms;android-34" "build-tools;34.0.0" "ndk;$WANT"
+  NDK="$ANDROID_HOME/ndk/$WANT"
 fi
 export ANDROID_NDK_HOME="$NDK"
 

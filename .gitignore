@@ -1,5 +1,7 @@
 out/
 desktop/build/bin/
+desktop/build/windows/info.json
+desktop/build/windows/wails.exe.manifest
 desktop/frontend/wailsjs/
 android/.gradle/
 android/build/

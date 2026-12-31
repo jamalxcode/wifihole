@@ -105,7 +105,7 @@ func prepare(t *testing.T, dir, name string, port int, others ...int) *box {
 	e.slowGap, e.ttl = 4*time.Second, testTTL // so that the tests don't take all day
 	e.TestMode(port, others)
 	e.SetFolder(filepath.Join(dir, "in"))
-	e.SetName(name)
+	_ = e.change(func(s *Settings) { s.Name = name }) // SetName would speak already, before the test has set everything up
 	t.Cleanup(e.Close)
 	return b
 }
@@ -511,21 +511,31 @@ func TestPairListIsSteady(t *testing.T) {
 // Somebody else on the Wi-Fi must learn nothing: no name, no id, no certificate, no pattern.
 func TestStrangerSeesNothing(t *testing.T) {
 	t.Parallel()
-	a, b := boot(t, t.TempDir(), "SecretName", 48921, 48922), boot(t, t.TempDir(), "B", 48922, 48921)
-	paired(t, a, b)
+	a, b := prepare(t, t.TempDir(), "SecretName", 48921, 48922), boot(t, t.TempDir(), "B", 48922, 48921)
 	var mu sync.Mutex
+	watch := false // only once they are paired
 	var heads = map[string]bool{}
 	sizes, n := map[int]bool{}, 0
-	a.Engine.mu.Lock()
 	a.testPost = func(p []byte, _ *net.UDPAddr) {
 		mu.Lock()
 		defer mu.Unlock()
+		if !watch {
+			return
+		}
 		n++
 		heads[string(p[:16])], sizes[len(p)] = true, true
 		if bytes.Contains(p, []byte("Secret")) || bytes.Contains(p, []byte(a.fp[:16])) || bytes.Contains(p, []byte("wifihole")) {
 			t.Error("readable announcement")
 		}
 	}
+	if err := a.Start(); err != nil {
+		t.Fatal(err)
+	}
+	paired(t, a, b)
+	mu.Lock()
+	watch = true
+	mu.Unlock()
+	a.Engine.mu.Lock()
 	k, port := a.pairKey(b.fp), a.Engine.port
 	a.Engine.mu.Unlock()
 	time.Sleep(14 * time.Second)

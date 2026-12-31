@@ -90,7 +90,11 @@ From a terminal:
 build/build.sh            everything
 build/build.sh mac        only one: mac, windows or android
 build/build.sh dev        opens the app and updates it while you edit
-build/build.sh test       tests the engine
+build/build.sh test       checks the code and runs the tests
+build/build.sh race       the same, looking for timing mistakes
+build/build.sh window     tests the window and the Arabic
+build/build.sh mactest    checks the built Mac app
+build/build.sh wintest    makes a test to double-click on a Windows PC
 ```
 
 You need Go, and Xcode's command line tools on a Mac. Nothing is built on GitHub unless you start the check by hand under Actions.

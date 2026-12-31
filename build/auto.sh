@@ -3,6 +3,7 @@
 # The first word of build/request says which. Only the jobs listed here exist:
 #   check                 versions of the tools on this Mac
 #   test                  checks the code and runs all tests
+#   race, window, mactest, phone, emulator, relcheck: more tests; wintest makes the one for Windows (see build.sh)
 #   mac, windows, android one app
 #   all                   tests first, then the three apps; also for any other word
 cd "$(dirname "$0")/.." || exit 1
@@ -13,7 +14,7 @@ printf '%s' "$R" > dist/auto-done # first, so a job that fails isn't tried for e
 export AUTO=1
 job() {
   case "${R%% *}" in
-    check|test|mac|windows|android) bash build/build.sh "${R%% *}" ;;
+    check|test|race|window|mactest|phone|emulator|relcheck|wintest|mac|windows|android) bash build/build.sh "${R%% *}" ;;
     *) bash build/build.sh test && bash build/build.sh all ;;
   esac
 }
