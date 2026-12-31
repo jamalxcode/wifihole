@@ -777,6 +777,15 @@ public final class MainActivity extends Activity implements App.Screen {
             });
         }
         l.addView(g);
+        TextView ut = text(Words.t("Updates"), 16, R.color.ink, true);
+        ut.setPadding(0, px(8), 0, px(2));
+        l.addView(ut);
+        TextView us = text(Words.t("Version {0}", app.engine.version()) + "\n" + Words.t("Wifihole uses the internet only when you press this button, to ask GitHub."), 15, R.color.soft, false);
+        us.setPadding(0, 0, 0, px(8));
+        l.addView(us);
+        Button ub = button(Words.t("Check for updates"), false);
+        ub.setOnClickListener(v -> checkUpdate(us, ub));
+        l.addView(ub, lp(FILL, WRAP, 0));
         Button ok = button(Words.t("Done"), true);
         LinearLayout.LayoutParams p = lp(FILL, WRAP, 0);
         p.topMargin = px(12);
@@ -786,6 +795,49 @@ public final class MainActivity extends Activity implements App.Screen {
         ok.setOnClickListener(v -> d.dismiss());
         d.setOnDismissListener(x -> { String n = e.getText().toString(); if (!n.equals(app.engine.name())) app.engine.setName(n); me(); });
         d.show();
+    }
+
+    private void checkUpdate(TextView say, Button b) {
+        b.setEnabled(false);
+        say.setTextColor(getColor(R.color.soft));
+        say.setText(Words.t("Checking…"));
+        art.execute(() -> {
+            org.json.JSONObject n = null;
+            String wrong = null;
+            try { n = app.engine.checkUpdate(); } catch (Exception e) { wrong = Words.e(String.valueOf(e.getMessage())); }
+            org.json.JSONObject found = n;
+            String w = wrong;
+            app.main.post(() -> {
+                b.setEnabled(true);
+                if (w != null) { say.setText(w); say.setTextColor(getColor(R.color.pull)); return; }
+                if (found == null) { say.setText(Words.t("Version {0} is the newest.", app.engine.version())); return; }
+                String notes = found.optString(Words.arabic ? "notesAr" : "notes");
+                say.setText(Words.t("Version {0} is available.", found.optString("version")) + (notes.isEmpty() ? "" : "\n" + notes));
+                b.setText(Words.t("Update now"));
+                b.setOnClickListener(v -> update(say, b));
+            });
+        });
+    }
+
+    private void update(TextView say, Button b) {
+        if (app.engine.busy()) { say.setText(Words.e("Wait until the transfers have finished, then update")); return; }
+        b.setEnabled(false);
+        say.setTextColor(getColor(R.color.soft));
+        art.execute(() -> {
+            java.io.File f = new java.io.File(getCacheDir(), "update.apk");
+            String wrong = null;
+            try {
+                app.engine.downloadUpdate(f.getPath(), p -> app.main.post(() -> say.setText(Words.t("Downloading {0}%", p))));
+                Updated.install(app, f);
+            } catch (Exception e) { wrong = Words.e(String.valueOf(e.getMessage())); }
+            f.delete();
+            String w = wrong;
+            app.main.post(() -> {
+                b.setEnabled(true);
+                say.setText(w == null ? Words.t("Follow Android's question to finish.") : w);
+                if (w != null) say.setTextColor(getColor(R.color.pull));
+            });
+        });
     }
 
     /** Pairing and removing, apart from the everyday settings. */

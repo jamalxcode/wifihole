@@ -1,6 +1,6 @@
 # How Wifihole talks (version 2)
 
-Everything stays on the local network. There is no server, and the engine contains no internet address.
+Everything stays on the local network. There is no server, and the engine contains no internet address. The one exception is the update check, at the end.
 
 **Identity.** Each device makes its own P-256 key and a certificate whose only text is "wifihole". The certificate's SHA-256 is the device's fingerprint. Only paired devices ever see it.
 
@@ -25,3 +25,5 @@ A device may add `kind` (laptop, desktop, phone, tablet) for its picture. Older 
 If the connection breaks without a reason, the sender waits up to 10 minutes for the device to return and carries on. The receiver keeps an unfinished file for a day. If only the final `{done}` was lost, the next offer is answered with "everything is here" instead of receiving it all again.
 
 **Pairing.** Only while the pairing screen is open, a device announces what kind it is, in the open, with a one-time id. Names follow over the encrypted connection. The two connect over TLS. The caller commits to a random value before seeing the other's, then both show a 6-digit number made from both values and both certificates. A device in the middle gets one blind guess in a million. When both people confirm, the key is handed over.
+
+**Updates.** Only when someone presses "Check for updates", the app fetches `update.json` from the `downloads` branch on GitHub over HTTPS. It holds the version, the commit with the files, and the size and SHA-256 of each one, signed with Ed25519. The public key is built into the app, and the secret one is not in this repo. The app refuses anything unsigned, changed, or not newer than itself. On Android the system also checks that the update has the same signing key as the installed app, and asks before installing.

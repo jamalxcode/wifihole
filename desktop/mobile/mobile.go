@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"wifihole/core"
+	"wifihole/update"
 )
 
 // Events is implemented by the Android app. Lists and states arrive as JSON.
@@ -28,7 +29,10 @@ type Phone interface {
 	Networks() string
 }
 
-type Wifihole struct{ e *core.Engine }
+type Wifihole struct {
+	e    *core.Engine
+	news *update.News
+}
 
 func text(v any) string { b, _ := json.Marshal(v); return string(b) }
 
@@ -45,7 +49,7 @@ func NewWifihole(dir, name, kind string, p Phone, ev Events) (*Wifihole, error) 
 	e.UsePhone(p)
 	e.DefaultName(name)
 	e.SetKind(kind)
-	return &Wifihole{e}, nil
+	return &Wifihole{e: e}, nil
 }
 
 func (w *Wifihole) Start() error            { return w.e.Start() }
@@ -74,4 +78,27 @@ func (w *Wifihole) Send(device, items string) error {
 	}
 	_, err := w.e.SendPhone(device, l)
 	return err
+}
+
+func (w *Wifihole) Version() string { return update.Version }
+
+// Progress hears how far a download is.
+type Progress interface{ At(percent int) }
+
+// CheckUpdate asks GitHub for a newer version. It returns JSON, or "" if this is the newest.
+func (w *Wifihole) CheckUpdate() (string, error) {
+	n, err := update.Check()
+	w.news = n
+	if err != nil || n == nil {
+		return "", err
+	}
+	return text(n), nil
+}
+
+// DownloadUpdate fetches and checks what CheckUpdate found.
+func (w *Wifihole) DownloadUpdate(to string, p Progress) error {
+	if w.news == nil {
+		return nil
+	}
+	return w.news.Download(to, p.At)
 }

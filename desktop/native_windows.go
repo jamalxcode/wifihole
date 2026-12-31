@@ -2,9 +2,12 @@ package main
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -83,6 +86,47 @@ func clipFiles() []string {
 		l = append(l, syscall.UTF16ToString(b))
 	}
 	return l
+}
+
+func system() string { return "windows" }
+
+// install puts the new app where this one is, and starts it. Windows lets a running program
+// be renamed, but not deleted, so the old one goes when the new one starts.
+func install(file string) error {
+	byHand := func() error { explore(filepath.Dir(file), file); return errPlace }
+	p, err := self()
+	if err != nil {
+		return byHand()
+	}
+	near := filepath.Join(filepath.Dir(p), ".new-"+filepath.Base(p))
+	if err := copyFile(file, near); err != nil {
+		_ = os.Remove(near)
+		return byHand()
+	}
+	if err := swap(p, near); err != nil {
+		_ = os.Remove(near)
+		return byHand()
+	}
+	return exec.Command(p, "--updated", strconv.Itoa(os.Getpid())).Start()
+}
+
+func copyFile(from, to string) error {
+	r, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	w, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err = io.Copy(w, r); err == nil {
+		err = w.Sync()
+	}
+	if e := w.Close(); err == nil {
+		err = e
+	}
+	return err
 }
 
 func clipPicture() []byte { return nil } // the window reads those itself

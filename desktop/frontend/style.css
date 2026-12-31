@@ -108,6 +108,9 @@ small{display:block;color:var(--soft);font-size:13px}
 .line span{flex:1}
 .line::after{content:"";width:8px;height:8px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(45deg)}
 [dir=rtl] .line::after{transform:rotate(-135deg)}
+#renew{display:flex;align-items:center;gap:10px;margin:8px 0;padding-top:9px;border-top:1px solid var(--rule)}
+#renew span{flex:1;min-width:0;color:var(--soft);font-size:13.5px;overflow-wrap:anywhere;white-space:pre-line}
+#renew.bad span{color:var(--bad)}
 #pairCode{display:block;font-size:40px;line-height:1;letter-spacing:.08em;font-variant-numeric:tabular-nums;text-align:center;padding:14px 0;margin:4px 0 11px;border-block:1.5px solid var(--rule)}
 #pairFound{max-height:190px}#pairFound:empty{display:none}
 #pairFound li{padding:4px}

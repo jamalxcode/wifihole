@@ -122,6 +122,13 @@ final class Engine implements Events, Phone {
 
     Outgoing picked(String token) { return picked.get(token); }
 
+    String version() { return go.version(); }
+
+    /** Asks GitHub. Null if this is the newest version. Call it off the main thread. */
+    JSONObject checkUpdate() throws Exception { String s = go.checkUpdate(); return s.isEmpty() ? null : new JSONObject(s); }
+
+    void downloadUpdate(String to, java.util.function.IntConsumer percent) throws Exception { go.downloadUpdate(to, p -> percent.accept((int) p)); }
+
     String retry(String id) { try { go.retry(id); return null; } catch (Exception e) { return say(e); } }
 
     private static String say(Exception e) {

@@ -2,7 +2,7 @@
 
 # Wifihole
 
-Sends files between your own Mac, Windows and Android devices on the same Wi-Fi. Pair them once, and from then on files simply arrive. There is no account, password, server or internet connection, and nobody else on the Wi-Fi can see your devices.
+Sends files between your own Mac, Windows and Android devices on the same Wi-Fi. Pair them once, and from then on files simply arrive. There is no account, password or server, files never leave the Wi-Fi, and nobody else on the Wi-Fi can see your devices.
 
 ## Download
 
@@ -12,7 +12,7 @@ Sends files between your own Mac, Windows and Android devices on the same Wi-Fi.
 | **Mac** macOS 13 or later, Apple silicon and Intel | [Wifihole-mac.zip](https://github.com/jamalxcode/wifihole/raw/downloads/Wifihole-mac.zip) |
 | **Windows** 10 or 11 | [Wifihole-windows.exe](https://github.com/jamalxcode/wifihole/raw/downloads/Wifihole-windows.exe) |
 
-Version 2.3.0. Version 1 can't talk to version 2, so update every device. Checksums are on the [downloads branch](https://github.com/jamalxcode/wifihole/tree/downloads).
+Version 2.4.0. Version 1 can't talk to version 2, so update every device. Checksums are on the [downloads branch](https://github.com/jamalxcode/wifihole/tree/downloads).
 
 The apps aren't signed with Apple or Microsoft, so the first launch shows a warning:
 
@@ -41,6 +41,7 @@ A third device only needs pairing with one of the others, and the rest learn abo
 - **Checks storage first**, and says how much to free up.
 - **Says what really went wrong**, with a Retry button.
 - **Shows how long is left**, with small pictures of the files. Cancel can be undone for five seconds.
+- **Updates itself when you ask.** Settings > Check for updates.
 - **Speaks English and Arabic.**
 - **Opens at login** on Mac and Windows, if you want it to.
 - **Locks out a lost device.** Remove it on any other device.
@@ -53,8 +54,9 @@ A third device only needs pairing with one of the others, and the rest learn abo
 - Anything outside your own network is refused, including over a VPN or mobile data.
 - While pairing, a device says only what kind it is, such as "Mac". Its name follows once the connection is encrypted.
 - The small pictures exist only in memory. What you paste on a computer waits in a temporary file, which goes when you quit.
+- **The internet is used for one thing only:** when you press **Check for updates**, the app asks GitHub for the newest version. It never checks by itself. GitHub sees your internet address, as with any website, and nothing about you or your devices. The app only accepts an update signed with the owner's key.
 - Android notifications name neither the file nor the device.
-- The Android app asks for no permissions unless you turn on receiving in the background.
+- The Android app asks for no permissions unless you turn on receiving in the background or install an update.
 
 The details are in [PROTOCOL.md](PROTOCOL.md). It hasn't had an independent security review.
 

@@ -18,7 +18,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"unsafe"
 )
 
@@ -93,6 +95,43 @@ func systemLang() string {
 		return "ar"
 	}
 	return "en"
+}
+
+func system() string { return "darwin" }
+
+// install unpacks the new app, puts it where this one is, and starts it once this one has closed.
+func install(zip string) error {
+	p, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(zip)
+	if err := exec.Command("/usr/bin/ditto", "-x", "-k", zip, dir).Run(); err != nil {
+		return errors.New("the new version couldn't be unpacked")
+	}
+	fresh := filepath.Join(dir, "Wifihole.app")
+	if err := exec.Command("/usr/bin/codesign", "--verify", "--deep", fresh).Run(); err != nil {
+		return errors.New("the new version couldn't be unpacked")
+	}
+	byHand := func() error { _ = exec.Command("/usr/bin/open", "-R", fresh).Start(); return errPlace }
+	i := strings.Index(p, ".app/Contents/")
+	if i < 0 || strings.Contains(p, "/AppTranslocation/") {
+		return byHand()
+	}
+	app := p[:i+4]
+	near := filepath.Join(filepath.Dir(app), ".new-Wifihole.app") // on the same disk, so the swap is instant
+	_ = os.RemoveAll(near)
+	if err := exec.Command("/usr/bin/ditto", fresh, near).Run(); err != nil {
+		_ = os.RemoveAll(near)
+		return byHand()
+	}
+	if err := swap(app, near); err != nil {
+		_ = os.RemoveAll(near)
+		return byHand()
+	}
+	c := exec.Command("/bin/sh", "-c", `while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open "$2"`, "sh", strconv.Itoa(os.Getpid()), app)
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return c.Start()
 }
 
 func explore(string, string) {}

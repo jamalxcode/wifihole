@@ -408,6 +408,7 @@ function fillPrefs() {
   $("prefName").value = state.name; $("prefFolder").textContent = state.folder.replace(/^\/Users\/[^/]+(?=\/)/, "~"); $("prefFolder").title = state.folder; $("prefLogin").checked = state.login; $("prefMenu").checked = state.menu;
   $("prefLang").value = state.chosen; $("prefSound").checked = !state.quiet;
   $("menuBox").hidden = state.platform !== "windows"; $("menuMac").hidden = state.platform !== "darwin";
+  showRenew();
   $("openMine").hidden = !peers.length; $("mineCount").textContent = peers.length;
   $("mine").replaceChildren(...peers.map(p => {
     const li = el("li"), s = el("span", "", p.name), b = el("button", "", T("Remove")); s.dir = "auto"; s.append(el("small", "", p.online ? T("Ready") : T("Away")));
@@ -417,7 +418,7 @@ function fillPrefs() {
   }));
 }
 async function reload() { const s = await api.State(), was = state.lang; state = s; peers = s.devices || []; if (was !== s.lang) speak(); showMe(); showPeers(); }
-$("settings").onclick = async () => { $("prefError").hidden = true; await reload(); fillPrefs(); $("prefs").showModal(); };
+$("settings").onclick = async () => { $("prefError").hidden = true; await reload(); if (["newest", "idle"].includes(renew.at)) renew = { at: "idle" }; fillPrefs(); $("prefs").showModal(); };
 $("openMine").onclick = () => { $("devError").hidden = true; $("prefs").close(); $("devices").showModal(); };
 $("devBack").onclick = () => { $("devices").close(); $("prefs").showModal(); };
 $("forget").onclick = () => sure(T("Forget all devices?"), T("This computer leaves your other devices and must be paired again."), T("Forget all"), () => api.ForgetAll());
@@ -428,6 +429,27 @@ $("prefSound").onchange = e => tryPref(async () => { state.quiet = !e.target.che
 $("prefLang").onchange = e => tryPref(async () => { state.chosen = e.target.value; await look(); setTimeout(() => { for (const j of jobs.values()) row(j); notice(noticeBase); }, 50); });
 $("prefChange").onclick = () => tryPref(() => api.ChangeFolder());
 
+/* updates: only this button ever asks GitHub */
+let renew = { at: "idle" };
+function showRenew(r) {
+  if (r) renew = r;
+  const { at, version, notes, error, percent } = renew, b = $("renewDo");
+  $("renew").className = error ? "bad" : "";
+  $("renew").firstElementChild.textContent = error ? E(error) : { idle: T("Version {0}", state.version), checking: T("Checking…"), newest: T("Version {0} is the newest.", state.version),
+    found: T("Version {0} is available.", version) + (notes ? "\n" + notes : ""), loading: T("Downloading {0}%", percent || 0), starting: T("Restarting…") }[at];
+  b.hidden = ["checking", "loading", "starting"].includes(at);
+  b.textContent = at === "found" ? T("Update now") : T("Check for updates"); b.className = at === "found" ? "main" : "";
+}
+$("renewDo").onclick = async () => {
+  if (renew.at === "found") {
+    const was = renew; showRenew({ at: "loading" });
+    try { await api.InstallUpdate(); showRenew({ at: "starting" }); } catch (e) { showRenew({ ...was, error: e }); }
+    return;
+  }
+  showRenew({ at: "checking" });
+  try { const f = await api.CheckUpdate(); showRenew(f ? { at: "found", ...f } : { at: "newest" }); } catch (e) { showRenew({ at: "idle", error: e }); }
+};
+
 addEventListener("contextmenu", e => { if (!e.target.closest("input")) e.preventDefault(); });
 (async function () {
   await loadWords();
@@ -437,6 +459,7 @@ addEventListener("contextmenu", e => { if (!e.target.closest("input")) e.prevent
   rt.EventsOn("staged", setStaged);
   rt.EventsOn("transfer", onTransfer);
   rt.EventsOn("notice", s => notice(s));
+  rt.EventsOn("update", p => { if (renew.at === "loading") showRenew({ at: "loading", percent: p }); });
   rt.OnFileDrop((x, y, paths) => {
     if (!paths || !paths.length || busyWithDialog()) return;
     const at = lastDrop && Date.now() - lastDrop.at < 3000 ? lastDrop : { x, y }, id = hoverAt(at.x, at.y); lastDrop = null;

@@ -52,12 +52,14 @@ Version 1 was built for strangers in the same room, so it had to ask every time.
 - **One list of words.** `desktop/frontend/words/ar.json` holds the Arabic for all three apps, the engine's messages included. The English sentence is the key.
 - **Undo instead of "Are you sure?"** Cancel waits five seconds, unless the transfer would be over by then.
 
+- **Updates only on request.** An automatic check would tell GitHub every day that you use the app, so there is a button instead. Updates are signed, because the download page is the one place outside your own devices that the app listens to.
+
 ## Ideas for later
 
 Suggested but not chosen yet:
 
 - Send the clipboard: copy on one device, open on another
 - A photo picker on Android
-- Devices telling each other when one has a newer version, without the internet
+- Devices passing an update to each other, without the internet
 - Pairing by QR code, for routers that block discovery
 - Apple and Microsoft signing, so the first launch shows no warning

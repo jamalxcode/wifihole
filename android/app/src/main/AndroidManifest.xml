@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Android calls any network socket "internet". The engine refuses every address outside the Wi-Fi. -->
+    <!-- Android calls any network socket "internet". The engine refuses every address outside the Wi-Fi. Only "Check for updates" goes further. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- Used only for "Update now". Android still asks before it installs anything. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Asked for only when "Receive in the background" is switched on. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -35,6 +37,7 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <receiver android:name=".Updated" android:exported="false" />
         <service
             android:name=".KeepAlive"
             android:exported="false"

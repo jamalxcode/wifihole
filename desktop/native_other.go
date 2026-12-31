@@ -15,3 +15,5 @@ func clipFiles() []string    { return nil }
 func clipPicture() []byte    { return nil }
 func deviceKind() string     { return "" }
 func systemLang() string     { return "en" }
+func system() string         { return "" }
+func install(string) error   { return errPlace }

@@ -21,6 +21,7 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"wifihole/core"
+	"wifihole/update"
 )
 
 //go:embed frontend/index.html frontend/app.js frontend/style.css frontend/icon.png frontend/worm.webp frontend/words/ar.json
@@ -35,6 +36,9 @@ type App struct {
 	last   map[string]core.Transfer
 	staged []string // from the right-click menu, until a device is chosen
 	timer  *time.Timer
+
+	news     *update.News // what CheckUpdate found
+	renewing bool
 }
 
 func main() {
@@ -43,6 +47,7 @@ func main() {
 		panic(err)
 	}
 	a := &App{last: map[string]core.Transfer{}}
+	afterUpdate(os.Args[1:])
 	start := options.Normal
 	if slices.Contains(os.Args[1:], "--login") {
 		start = options.Minimised
@@ -210,13 +215,14 @@ type State struct {
 	Chosen   string          `json:"chosen"` // the one picked in Settings
 	Quiet    bool            `json:"quiet"`
 	Learned  bool            `json:"learned"`
+	Version  string          `json:"version"`
 	Notice   string          `json:"notice"`
 	Staged   []string        `json:"staged"`
 	Jobs     []core.Transfer `json:"jobs"`
 }
 
 func (a *App) State() State {
-	s := State{Devices: []core.Device{}, Notice: a.fatal, Jobs: []core.Transfer{}, Platform: goruntime.GOOS, Lang: a.lang()}
+	s := State{Devices: []core.Device{}, Notice: a.fatal, Jobs: []core.Transfer{}, Platform: goruntime.GOOS, Lang: a.lang(), Version: update.Version}
 	if a.eng == nil {
 		return s
 	}
