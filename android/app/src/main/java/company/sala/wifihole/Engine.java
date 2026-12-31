@@ -92,9 +92,9 @@ final class Engine implements Events, Phone {
     void remove(String id) { try { go.remove(id); } catch (Exception e) { to.notice(say(e)); } }
     void leave() { try { go.forgetAll(); } catch (Exception e) { to.notice(say(e)); } }
 
-    List<Device> devices() { return devices(go.devices()); }
+    List<Device> devices() { return parse(go.devices()); }
 
-    private static List<Device> devices(String json) {
+    private static List<Device> parse(String json) {
         List<Device> l = new ArrayList<>();
         try {
             JSONArray a = new JSONArray(json);
@@ -147,7 +147,7 @@ final class Engine implements Events, Phone {
             p.peer = o.optString("peer");
             p.code = o.optString("code");
             p.error = o.optString("error");
-            p.found.addAll(devices(o.optString("found", "[]")));
+            p.found.addAll(parse(o.optString("found", "[]")));
         } catch (JSONException e) { /* never */ }
         to.pair(p);
     }

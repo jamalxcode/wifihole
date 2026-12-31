@@ -195,10 +195,10 @@ public final class MainActivity extends Activity implements App.Screen {
         stagedBar.setBackgroundColor(getColor(R.color.ink));
         stagedBar.setPadding(px(20), px(4), px(8), px(4));
         stagedText = text("", 15, R.color.paper, true);
-        Button clear = button("Clear", true);
-        clear.setOnClickListener(v -> stage(new ArrayList<>()));
+        Button unstage = button("Clear", true);
+        unstage.setOnClickListener(v -> stage(new ArrayList<>()));
         stagedBar.addView(stagedText, lp(0, WRAP, 1));
-        stagedBar.addView(clear);
+        stagedBar.addView(unstage);
         stagedBar.setVisibility(View.GONE);
         root.addView(stagedBar, lp(FILL, WRAP, 0));
 
@@ -427,7 +427,7 @@ public final class MainActivity extends Activity implements App.Screen {
     private void stage(List<Outgoing> l) {
         app.staged = l;
         stagedBar.setVisibility(l.isEmpty() ? View.GONE : View.VISIBLE);
-        if (!l.isEmpty()) stagedText.setText(l.size() == 1 ? l.get(0).name() + " is ready to send" : l.size() + " files are ready to send");
+        if (!l.isEmpty()) stagedText.setText(l.size() == 1 ? l.get(0).name + " is ready to send" : l.size() + " files are ready to send");
         hint();
     }
 

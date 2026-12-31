@@ -15,6 +15,8 @@ The first request, in short: something like AirDrop that works across Windows, M
 | Critique, 20 suggestions | Chosen: open at login, resume, a storage check, true error reasons, right-click send, folders from Android, Retry, and hiding the device's identity on the network. |
 | Turned down | A menu bar or tray icon: it should be an app and nothing else. Sending to several devices at once: not needed. |
 | The big change | It's personal. Pair your own devices once and never set it up again. |
+| Privacy, again | No records, audits or logs of any kind, and every transfer encrypted. A diagnostic log had just been written, and was taken out again. |
+| One engine, built at home | The Android app moved to the same Go engine as the others, and everything is compiled on the Mac instead of GitHub. |
 | The icon | A worm coming out of its hole with a file in its mouth. |
 
 ## What the big change did
@@ -34,12 +36,13 @@ Version 1 was built for strangers in the same room, so it had to ask every time.
 4. **Say what really happened.** "Galaxy is short of storage. Free up 1.4 GB there" beats "Transfer failed".
 5. **A break is not a failure.** Wi-Fi drops and laptops sleep, so a transfer waits and carries on.
 6. **Ask for as little as possible.** The Android app asks for no permissions unless you turn on receiving in the background.
-7. **Never replace a file.** A second copy gets a (1).
+7. **Keep no records.** Who sent what is written down nowhere.
+8. **Never replace a file.** A second copy gets a (1).
 
 ## Choices behind the code
 
-- **One protocol, two engines.** Go for Mac and Windows, plain Java for Android. The Java engine has no Android code in it, so the tests can run both against each other on one machine.
-- **No libraries in either engine.** Less to trust, and nothing to keep updated for security.
+- **One engine, in Go.** Version 2.0 had a second one in Java for Android, so everything had to be fixed twice. Since 2.1 the Go one runs everywhere, and Java only draws the Android screens.
+- **No libraries in the engine.** Less to trust, and nothing to keep updated for security.
 - **A small window made with Wails.** It uses the web view each system already has, so the app stays around 10 MB.
 - **The diagram.** The main screen is the textbook drawing of a wormhole. Your devices sit on the rim, and files travel along its lines while they move.
 

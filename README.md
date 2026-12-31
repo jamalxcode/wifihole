@@ -9,7 +9,7 @@ Sends files between your own Mac, Windows and Android devices on the same Wi-Fi.
 | | |
 |---|---|
 | **Android** 10 or later | [Wifihole-android.apk](https://github.com/jamalxcode/wifihole/raw/downloads/Wifihole-android.apk) |
-| **Mac** macOS 11 or later, Apple silicon and Intel | [Wifihole-mac.zip](https://github.com/jamalxcode/wifihole/raw/downloads/Wifihole-mac.zip) |
+| **Mac** macOS 13 or later, Apple silicon and Intel | [Wifihole-mac.zip](https://github.com/jamalxcode/wifihole/raw/downloads/Wifihole-mac.zip) |
 | **Windows** 10 or 11 | [Wifihole-windows.exe](https://github.com/jamalxcode/wifihole/raw/downloads/Wifihole-windows.exe) |
 
 Version 2.0.0. Version 1 can't talk to version 2, so update every device. Checksums are on the [downloads branch](https://github.com/jamalxcode/wifihole/tree/downloads).
@@ -45,9 +45,12 @@ A third device only needs pairing with one of the others, and the rest learn abo
 
 ## Privacy
 
-- Files go straight from one device to the other, encrypted with TLS 1.3.
+- **No records.** There is no log, history or statistics. The list of transfers is only in memory, gone when you close the app or press Clear list. While a transfer is unfinished, the receiver keeps the partial file and a note of where it belongs, for about a day at most, so it can continue.
+- Every transfer goes straight from one device to the other, encrypted with TLS 1.3. The tests record the network traffic and check that no name, file name, content or key can be read in it.
 - What a device announces on the network is encrypted and looks different every time. Only your own devices can read it.
 - Anything outside your own network is refused, including over a VPN or mobile data.
+- While pairing, a device says only what kind it is, such as "Mac". Its name follows once the connection is encrypted.
+- Android notifications name neither the file nor the device.
 - The Android app asks for no permissions unless you turn on receiving in the background.
 
 The details are in [PROTOCOL.md](PROTOCOL.md). It hasn't had an independent security review.
@@ -64,23 +67,26 @@ The details are in [PROTOCOL.md](PROTOCOL.md). It hasn't had an independent secu
 - On Windows, minimise the window to keep receiving; closing it quits. On Mac, closing hides it.
 - On Mac, right-click sending and opening at login need the app to be in Applications.
 
+## Build it
+
+On a Mac, double-click **Build Wifihole.command**. It builds the Mac app and installs it, then the Windows and Android apps, and puts all three in `dist/`. The first time it fetches the tools it needs. After that, Mac and Windows take well under a minute.
+
+From a terminal:
+
+```
+build/build.sh            everything
+build/build.sh mac        only one: mac, windows or android
+build/build.sh dev        opens the app and updates it while you edit
+build/build.sh test       tests the engine
+```
+
+You need Go, and Xcode's command line tools on a Mac. Nothing is built on GitHub unless you start the check by hand under Actions.
+
+Android only installs an update signed with the same key. The real key goes in `private/`, which git ignores. Without it, the script makes a throwaway key.
+
 ## Inside
 
-- `desktop/`: Mac and Windows. The engine is Go, in `core/`, and the window is in `frontend/`.
-- `android/`: Android, in Java without libraries. Its `core/` is the same engine and has no Android code in it.
-- `tests/run.sh` runs the two engines against each other. `tests/phone.sh`, `mac.sh` and `windows.ps1` test the real apps.
-
-Every push to `main` builds and tests all three.
-
-### Build it yourself
-
-- Mac or Windows: install Go and [Wails](https://wails.io), then `cd desktop && wails build`
-- Android: make a throwaway key, then build:
-
-```
-mkdir -p android/signing
-keytool -genkeypair -keystore android/signing/test.p12 -storetype PKCS12 -storepass testing -alias wifihole -keyalg RSA -keysize 2048 -validity 365 -dname CN=test
-cd android && gradle assembleRelease
-```
-
-Android only installs an update signed with the same key, so the real one is kept outside this repo.
+- `desktop/core/`: the engine, in Go, the same one on every device. It uses only Go's standard library.
+- `desktop/`: the Mac and Windows app, in Go, with its window in `frontend/`
+- `desktop/mobile/`: the engine as Android sees it
+- `android/`: the Android screens, in Java, because Android needs them

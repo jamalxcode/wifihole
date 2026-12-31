@@ -1,6 +1,6 @@
 # How Wifihole talks (version 2)
 
-Everything stays on the local network. There is no server, and neither engine contains an internet address.
+Everything stays on the local network. There is no server, and the engine contains no internet address.
 
 **Identity.** Each device makes its own P-256 key and a certificate whose only text is "wifihole". The certificate's SHA-256 is the device's fingerprint. Only paired devices ever see it.
 
@@ -14,12 +14,12 @@ Everything stays on the local network. There is no server, and neither engine co
 
 **Sending.** Frames are a 4-byte big-endian length and JSON.
 
-1. sender: `{files:[{name,size,time}], again}`
+1. sender: `{files:[{name,size,time}], again, send}`, where `send` is its own id for this transfer
 2. receiver: `{file, offset, tail}`, where to continue, with a SHA-256 of the last megabyte it has; or `{reason, need}`
 3. sender: `{go, file, offset}`, with offset 0 if the tail doesn't match
 4. the data in pieces of up to 256 KB, each with its length in front. A length of 0 means a `{reason}` frame follows
-5. receiver: `{done}`, or `{reason}` at any time: cancelled, space, storage
+5. receiver: `{done}`, or `{reason}` at any time: cancelled, space, storage, duplicate
 
-If the connection breaks without a reason, the sender waits up to 10 minutes for the device to return and carries on. The receiver keeps an unfinished file for 3 days.
+If the connection breaks without a reason, the sender waits up to 10 minutes for the device to return and carries on. The receiver keeps an unfinished file for a day. If only the final `{done}` was lost, the next offer is answered with "everything is here" instead of receiving it all again.
 
-**Pairing.** Only while the pairing screen is open, a device announces its name in the open with a one-time id. The two connect over TLS. The caller commits to a random value before seeing the other's, then both show a 6-digit number made from both values and both certificates. A device in the middle gets one blind guess in a million. When both people confirm, the key is handed over.
+**Pairing.** Only while the pairing screen is open, a device announces what kind it is, in the open, with a one-time id. Names follow over the encrypted connection. The two connect over TLS. The caller commits to a random value before seeing the other's, then both show a 6-digit number made from both values and both certificates. A device in the middle gets one blind guess in a million. When both people confirm, the key is handed over.
