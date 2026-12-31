@@ -17,6 +17,7 @@ The first request, in short: something like AirDrop that works across Windows, M
 | The big change | It's personal. Pair your own devices once and never set it up again. |
 | Privacy, again | No records, audits or logs of any kind, and every transfer encrypted. A diagnostic log had just been written, and was taken out again. |
 | One engine, built at home | The Android app moved to the same Go engine as the others, and everything is compiled on the Mac instead of GitHub. |
+| The new look (2.2) | Bigger wormhole, the worm carries the files, one click fewer to send, time left, undo, small pictures, and Arabic. |
 | The icon | A worm coming out of its hole with a file in its mouth. |
 
 ## What the big change did
@@ -46,13 +47,17 @@ Version 1 was built for strangers in the same room, so it had to ask every time.
 - **A small window made with Wails.** It uses the web view each system already has, so the app stays around 10 MB.
 - **The diagram.** The main screen is the textbook drawing of a wormhole. Your devices sit on the rim, and files travel along its lines while they move.
 
+- **Orange moves, red fails, blue is selected.** In 2.1 red meant all three, so a working transfer looked like an error.
+- **The worm has a job.** It comes up when files arrive and goes down when they leave. It never moves just for show.
+- **One list of words.** `desktop/frontend/words/ar.json` holds the Arabic for all three apps, the engine's messages included. The English sentence is the key.
+- **Undo instead of "Are you sure?"** Cancel waits five seconds, unless the transfer would be over by then.
+
 ## Ideas for later
 
 Suggested but not chosen yet:
 
 - Send the clipboard: copy on one device, open on another
 - A photo picker on Android
-- An Arabic interface with a right-to-left layout
 - Devices telling each other when one has a newer version, without the internet
 - Pairing by QR code, for routers that block discovery
 - Apple and Microsoft signing, so the first launch shows no warning

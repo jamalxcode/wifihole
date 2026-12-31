@@ -16,12 +16,13 @@ type Item struct {
 	Size int64
 	Time int64 // last change, so a changed file is never resumed
 	Open func() (*os.File, error)
+	path string // where it is here; never sent
 }
 
 // fileItem opens a file on disk, but only if it is still the one that was offered.
 func fileItem(name, path string, st os.FileInfo) Item {
 	size, at := st.Size(), st.ModTime().UnixMilli()
-	return Item{name, size, at, func() (*os.File, error) {
+	return Item{Name: name, Size: size, Time: at, path: path, Open: func() (*os.File, error) {
 		f, err := os.Open(path)
 		if err != nil {
 			return nil, err

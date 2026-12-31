@@ -41,7 +41,7 @@ func (e *Engine) SendPhone(peerID string, l []PhoneItem) (string, error) {
 	return e.send(newID(), peerID, func() ([]Item, error) {
 		var out []Item
 		for _, x := range l {
-			out = append(out, Item{x.Name, x.Size, x.Time, func() (*os.File, error) { return adopt(e.phone.OpenSource(x.Token)) }})
+			out = append(out, Item{Name: x.Name, Size: x.Size, Time: x.Time, path: x.Token, Open: func() (*os.File, error) { return adopt(e.phone.OpenSource(x.Token)) }})
 		}
 		if len(out) == 0 || len(out) > maxFiles {
 			return nil, errors.New("choose between 1 and " + strconv.Itoa(maxFiles) + " files")

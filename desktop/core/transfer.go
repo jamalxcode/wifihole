@@ -266,6 +266,9 @@ func (e *Engine) send(id, peerID string, find func() ([]Item, error)) (string, e
 		total += it.Size
 	}
 	l := &live{t: Transfer{ID: id, Dir: "out", Peer: p.Name, PeerID: p.ID, Title: titleOf(files), Count: len(files), Total: total, State: "connecting"}}
+	if len(items) == 1 && items[0].path != "" {
+		l.t.Paths = []string{items[0].path} // for its small picture
+	}
 	e.mu.Lock()
 	if len(e.sent) > 100 {
 		for k, o := range e.sent {

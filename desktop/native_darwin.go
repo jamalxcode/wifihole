@@ -5,6 +5,10 @@ package main
 void wifiholeServices(void);
 void wifiholeAttention(void);
 void wifiholeStayAwake(int on);
+void wifiholeChime(void);
+char *wifiholeCopiedFiles(void);
+void *wifiholeCopiedPicture(int *n);
+#include <stdlib.h>
 */
 import "C"
 
@@ -15,6 +19,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unsafe"
 )
 
 var servicesApp *App
@@ -46,6 +51,49 @@ func stayAwake(on bool) {
 }
 
 func attention() { C.wifiholeAttention() }
+
+func chime() { C.wifiholeChime() }
+
+// clipFiles lists the files that were copied in Finder.
+func clipFiles() []string {
+	s := C.wifiholeCopiedFiles()
+	if s == nil {
+		return nil
+	}
+	defer C.free(unsafe.Pointer(s))
+	var l []string
+	_ = json.Unmarshal([]byte(C.GoString(s)), &l)
+	return l
+}
+
+// clipPicture is a copied picture or screenshot, as PNG.
+func clipPicture() []byte {
+	var n C.int
+	p := C.wifiholeCopiedPicture(&n)
+	if p == nil {
+		return nil
+	}
+	defer C.free(p)
+	return C.GoBytes(p, n)
+}
+
+func openFile(p string) error { return exec.Command("/usr/bin/open", p).Run() }
+
+// deviceKind tells a MacBook from a desktop Mac by its battery.
+func deviceKind() string {
+	if b, err := exec.Command("/usr/bin/pmset", "-g", "batt").Output(); err == nil && !strings.Contains(string(b), "InternalBattery") {
+		return "desktop"
+	}
+	return "laptop"
+}
+
+func systemLang() string {
+	b, _ := exec.Command("/usr/bin/defaults", "read", "-g", "AppleLanguages").Output()
+	if strings.HasPrefix(strings.TrimLeft(string(b), "( \n\t\""), "ar") {
+		return "ar"
+	}
+	return "en"
+}
 
 func explore(string, string) {}
 

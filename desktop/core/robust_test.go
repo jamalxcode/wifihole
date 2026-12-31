@@ -157,7 +157,7 @@ func TestWrongClock(t *testing.T) {
 	until(t, "gone", func() bool { return !a.online(b) })
 	from := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 49052}
 	say := func(at time.Time, ip net.IP) {
-		a.hear(beacon{"hello", b.fp, "B", "mac", 49052, at.UnixMilli(), "x"}, a.circleCopy().Key, &net.UDPAddr{IP: ip, Port: from.Port})
+		a.hear(beacon{"hello", b.fp, "B", "mac", 49052, at.UnixMilli(), "x", ""}, a.circleCopy().Key, &net.UDPAddr{IP: ip, Port: from.Port})
 	}
 	for i := 0; i < 8; i++ { // three hours slow, but it is there
 		say(time.Now().Add(-3*time.Hour), from.IP)

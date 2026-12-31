@@ -7,6 +7,9 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -31,7 +34,7 @@ import java.util.concurrent.Executors;
 public final class App extends Application implements Engine.Listener {
     interface Screen {
         void devices(List<Engine.Device> d);
-        void transfer(Engine.Transfer t);
+        void transfer(Engine.Transfer t, String before);
         void pair(Engine.PairState p);
         void notice(String s);
     }
@@ -59,10 +62,8 @@ public final class App extends Application implements Engine.Listener {
 
     @Override public void onCreate() {
         super.onCreate();
-        NotificationManager n = getSystemService(NotificationManager.class);
-        n.createNotificationChannel(new NotificationChannel(KEEP, "Ready to receive", NotificationManager.IMPORTANCE_MIN));
-        n.deleteNotificationChannel("ask"); // from version 1
-        n.createNotificationChannel(new NotificationChannel(DONE, "Received files", NotificationManager.IMPORTANCE_DEFAULT));
+        speak();
+        getSystemService(NotificationManager.class).deleteNotificationChannel("ask"); // from version 1
         WifiManager w = getSystemService(WifiManager.class);
         hear = w.createMulticastLock("wifihole");
         hear.setReferenceCounted(false);
@@ -73,9 +74,9 @@ public final class App extends Application implements Engine.Listener {
         String name = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
         if (name == null || name.trim().isEmpty()) name = Build.MODEL;
         try {
-            engine = new Engine(this, new File(getFilesDir(), "wifihole").getPath(), name, this);
+            engine = new Engine(this, new File(getFilesDir(), "wifihole").getPath(), name, getResources().getConfiguration().smallestScreenWidthDp >= 600 ? "tablet" : "phone", this);
         } catch (Exception e) {
-            fatal = "Wifihole couldn't start: " + e.getMessage();
+            fatal = Words.t("Wifihole couldn't start: {0}", e.getMessage());
             return;
         }
         Outgoing.clearCache(this);
@@ -87,12 +88,31 @@ public final class App extends Application implements Engine.Listener {
                 });
     }
 
+    /** Uses the chosen language, also for the names that Android's own settings show. */
+    void speak() {
+        Words.load(this);
+        NotificationManager n = getSystemService(NotificationManager.class);
+        n.createNotificationChannel(new NotificationChannel(KEEP, Words.t("Ready to receive"), NotificationManager.IMPORTANCE_MIN));
+        n.createNotificationChannel(new NotificationChannel(DONE, Words.t("Received files"), NotificationManager.IMPORTANCE_DEFAULT));
+    }
+
+    SharedPreferences prefs() { return getSharedPreferences("app", MODE_PRIVATE); }
+
+    /** The phone's own notification sound, so it follows silent mode. */
+    void chime() {
+        if (prefs().getBoolean("quiet", false)) return;
+        try {
+            Ringtone r = RingtoneManager.getRingtone(this, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION));
+            if (r != null) r.play();
+        } catch (RuntimeException e) { /* no sound chosen */ }
+    }
+
     // ---- when to run: while open, while a transfer is going, or always if the user chose that
 
-    boolean background() { return getSharedPreferences("app", MODE_PRIVATE).getBoolean("background", false); }
+    boolean background() { return prefs().getBoolean("background", false); }
 
     void setBackground(boolean on) {
-        getSharedPreferences("app", MODE_PRIVATE).edit().putBoolean("background", on).apply();
+        prefs().edit().putBoolean("background", on).apply();
         keepAlive();
     }
 
@@ -107,7 +127,7 @@ public final class App extends Application implements Engine.Listener {
         if (engine == null) return;
         hear.acquire();
         work.execute(() -> {
-            try { engine.start(); } catch (Exception e) { main.post(() -> notice("Couldn't use the network: " + e.getMessage())); }
+            try { engine.start(); } catch (Exception e) { main.post(() -> notice(Words.t("Couldn't use the network: {0}", Words.e(e.getMessage())))); }
         });
     }
 
@@ -171,7 +191,7 @@ public final class App extends Application implements Engine.Listener {
                 }
             }
             if (t.state.equals("active") && System.currentTimeMillis() - awakeAt > 300_000) { awakeAt = System.currentTimeMillis(); awake.acquire(3_600_000); } // renew for very long transfers
-            if (screen != null) screen.transfer(t);
+            if (screen != null) screen.transfer(t, old == null ? "" : old.state);
         });
     }
 
@@ -180,13 +200,13 @@ public final class App extends Application implements Engine.Listener {
         // Android keeps a history of notifications, so they name neither the file nor the device.
         boolean done = t.state.equals("done");
         getSystemService(NotificationManager.class).notify(t.incoming ? 2 : 3, note(DONE)
-                .setContentTitle(done ? t.incoming ? "Files received" : "Files sent" : "A transfer didn't finish")
-                .setContentText("Open Wifihole to see.").build());
+                .setContentTitle(Words.t(done ? t.incoming ? "Files received" : "Files sent" : "A transfer didn't finish"))
+                .setContentText(Words.t("Open Wifihole to see.")).build());
     }
 
     Notification.Builder note(String channel) {
         Intent i = new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        return new Notification.Builder(this, channel).setSmallIcon(R.drawable.ic_note).setColor(getColor(R.color.pull)).setAutoCancel(true)
+        return new Notification.Builder(this, channel).setSmallIcon(R.drawable.ic_note).setColor(getColor(R.color.go)).setAutoCancel(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setContentIntent(PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
     }

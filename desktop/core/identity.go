@@ -26,6 +26,10 @@ type Settings struct {
 	Name   string `json:"name"`
 	Folder string `json:"folder"`
 	NoMenu bool   `json:"noMenu"` // right-click menu switched off
+
+	Lang    string `json:"lang,omitempty"`    // en or ar; empty follows the system
+	Quiet   bool   `json:"quiet,omitempty"`   // no sound when files arrive
+	Learned bool   `json:"learned,omitempty"` // the hint isn't needed any more
 }
 
 func Fingerprint(der []byte) string {

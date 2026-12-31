@@ -10,55 +10,66 @@
 <body>
 <header>
   <div class="me"><b id="name" dir="auto"></b><span id="seen"></span></div>
-  <button id="add" class="quiet">Pair a device</button>
-  <button id="settings" class="quiet">Settings</button>
+  <button id="settings" class="quiet" data-t>Settings</button>
 </header>
 <p id="notice" role="status" hidden></p>
 <main id="space">
   <canvas id="well" aria-hidden="true"></canvas>
+  <div id="worm" aria-hidden="true" hidden><img src="worm.webp" alt=""></div>
   <div id="ring"></div>
   <div id="first" hidden>
-    <img src="icon.png" width="132" height="132" alt="">
-    <h2>Pair your first device</h2>
-    <p>Open Wifihole on your phone or other computer, on this same Wi-Fi. You only do this once.</p>
-    <button class="main" id="firstPair">Pair a device</button>
+    <img src="icon.png" width="148" height="148" alt="">
+    <h2 data-t>Pair your first device</h2>
+    <p data-t>Open Wifihole on your phone or other computer, on this same Wi-Fi. You only do this once.</p>
+    <button class="main" id="firstPair" data-t>Pair a device</button>
   </div>
-  <div id="hint"></div>
+  <div id="hint" role="status"></div>
 </main>
-<div id="staged" hidden><span></span><button class="quiet" id="unstage">Clear</button></div>
-<section id="log" aria-label="Transfers"></section>
-<button id="clear" class="quiet" hidden>Clear list</button>
+<div id="staged" hidden>
+  <div id="stagedPics" aria-hidden="true"></div>
+  <div id="stagedText"><b dir="auto"></b><span></span></div>
+  <button id="unstage" data-t>Clear</button>
+</div>
+<section id="log" data-label="Transfers"></section>
+<button id="clear" class="quiet" data-t hidden>Clear list</button>
 
 <dialog id="pairing" aria-labelledby="pairTitle">
-  <h2 id="pairTitle" tabindex="-1"></h2>
+  <h2 id="pairTitle" tabindex="-1" autofocus></h2>
   <p id="pairText"></p>
   <ul id="pairFound"></ul>
-  <strong id="pairCode" hidden></strong>
+  <strong id="pairCode" dir="ltr" hidden></strong>
   <div class="row" id="pairRow"></div>
 </dialog>
 
-<dialog id="pick" aria-labelledby="pickWho">
-  <h2 id="pickWho" dir="auto"></h2>
-  <p>You can also drop files on a device in the main window.</p>
-  <div class="stack"><button id="pickFiles" class="main">Choose files</button><button id="pickFolder">Choose a folder</button><button class="quiet close">Close</button></div>
+<dialog id="prefs" aria-labelledby="prefsTitle">
+  <h2 id="prefsTitle" tabindex="-1" autofocus data-t>Settings</h2>
+  <button id="openMine" class="line"><span data-t>My devices</span><small id="mineCount"></small></button>
+  <label class="field"><span data-t>Name of this computer</span><input id="prefName" maxlength="40" dir="auto" autocomplete="off" spellcheck="false"></label>
+  <div class="field"><span data-t>Received files go to</span><div class="folder"><output id="prefFolder" dir="ltr"></output><button id="prefChange" data-t>Change</button></div></div>
+  <label class="field" for="prefLang"><span data-t>Language</span><select id="prefLang"><option value="" data-t>Same as this computer</option><option value="en">English</option><option value="ar">العربية</option></select></label>
+  <label class="check"><input type="checkbox" id="prefSound"> <span data-t>Play a soft sound when files arrive</span></label>
+  <label class="check"><input type="checkbox" id="prefLogin"> <span><span data-t>Open when I log in</span><small data-t>It starts minimised, ready to receive.</small></span></label>
+  <label class="check" id="menuBox"><input type="checkbox" id="prefMenu"> <span data-t>Show “Send with Wifihole” when I right-click a file</span></label>
+  <p id="menuMac" data-t hidden>In Finder, right-click a file and choose Send with Wifihole. It may be under Services.</p>
+  <p id="prefError" class="bad" hidden></p>
+  <div class="row"><button class="main close" data-t>Done</button></div>
 </dialog>
 
-<dialog id="prefs" aria-labelledby="prefsTitle">
-  <h2 id="prefsTitle">Settings</h2>
-  <label class="field"><span>Name of this computer</span><input id="prefName" maxlength="40" dir="auto" autocomplete="off" spellcheck="false"></label>
-  <div class="field"><span>Received files go to</span><div class="folder"><output id="prefFolder" dir="auto"></output><button id="prefChange">Change</button></div></div>
-  <label class="check"><input type="checkbox" id="prefLogin"> <span>Open when I log in<small>It starts minimised, ready to receive.</small></span></label>
-  <label class="check" id="menuBox"><input type="checkbox" id="prefMenu"> <span>Show &ldquo;Send with Wifihole&rdquo; when I right-click a file</span></label>
-  <p id="menuMac" hidden>In Finder, right-click a file and choose Send with Wifihole. It may be under Services.</p>
-  <p id="prefError" class="bad" hidden></p>
-  <div class="field" id="mineBox"><span>My devices</span><ul id="mine"></ul></div>
-  <div class="row"><button class="main close">Done</button></div>
+<dialog id="devices" aria-labelledby="devTitle">
+  <h2 id="devTitle" tabindex="-1" autofocus data-t>My devices</h2>
+  <ul id="mine"></ul>
+  <p id="devError" class="bad" hidden></p>
+  <div class="stack">
+    <button id="add" data-t>Pair another device</button>
+    <button id="forget" class="quiet warn" data-t>Forget all devices</button>
+  </div>
+  <div class="row"><button class="main" id="devBack" data-t>Back</button></div>
 </dialog>
 
 <dialog id="sure" aria-labelledby="sureTitle">
-  <h2 id="sureTitle" dir="auto"></h2>
+  <h2 id="sureTitle" tabindex="-1" autofocus dir="auto"></h2>
   <p id="sureText"></p>
-  <div class="row"><button class="close">Keep</button><button class="danger" id="sureYes"></button></div>
+  <div class="row"><button class="close" data-t>Keep</button><button class="danger" id="sureYes"></button></div>
 </dialog>
 <script src="app.js"></script>
 </body>

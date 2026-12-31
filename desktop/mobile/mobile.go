@@ -32,7 +32,7 @@ type Wifihole struct{ e *core.Engine }
 
 func text(v any) string { b, _ := json.Marshal(v); return string(b) }
 
-func NewWifihole(dir, name string, p Phone, ev Events) (*Wifihole, error) {
+func NewWifihole(dir, name, kind string, p Phone, ev Events) (*Wifihole, error) {
 	e, err := core.New(dir, core.Events{
 		Devices:  func(d []core.Device) { ev.Devices(text(d)) },
 		Transfer: func(t core.Transfer) { ev.Transfer(text(t)) },
@@ -44,6 +44,7 @@ func NewWifihole(dir, name string, p Phone, ev Events) (*Wifihole, error) {
 	}
 	e.UsePhone(p)
 	e.DefaultName(name)
+	e.SetKind(kind)
 	return &Wifihole{e}, nil
 }
 

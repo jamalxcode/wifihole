@@ -47,3 +47,51 @@ void wifiholeAttention(void) {
         [NSApp requestUserAttention:NSInformationalRequest];
     });
 }
+
+void wifiholeChime(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSSound *s = [NSSound soundNamed:@"Glass"];
+        [s setVolume:0.35];
+        [s play];
+    });
+}
+
+static void onMain(void (^f)(void)) {
+    if ([NSThread isMainThread]) f(); else dispatch_sync(dispatch_get_main_queue(), f);
+}
+
+// The caller frees what these two return.
+char *wifiholeCopiedFiles(void) {
+    __block char *out = NULL;
+    onMain(^{
+        NSArray *urls = [[NSPasteboard generalPasteboard] readObjectsForClasses:@[ [NSURL class] ] options:@{NSPasteboardURLReadingFileURLsOnlyKey : @YES}];
+        NSMutableArray *paths = [NSMutableArray array];
+        for (NSURL *u in urls) {
+            NSString *p = [[u filePathURL] path];
+            if (p) [paths addObject:p];
+        }
+        NSData *json = [NSJSONSerialization dataWithJSONObject:paths options:0 error:nil];
+        if (![paths count] || !json) return;
+        out = calloc([json length] + 1, 1);
+        if (out) memcpy(out, [json bytes], [json length]);
+    });
+    return out;
+}
+
+void *wifiholeCopiedPicture(int *n) {
+    __block void *out = NULL;
+    onMain(^{
+        NSPasteboard *b = [NSPasteboard generalPasteboard];
+        NSData *png = [b dataForType:NSPasteboardTypePNG];
+        if (!png) {
+            NSData *tiff = [b dataForType:NSPasteboardTypeTIFF];
+            if (tiff) png = [[NSBitmapImageRep imageRepWithData:tiff] representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        }
+        if (![png length] || [png length] > 200000000) return;
+        out = malloc([png length]);
+        if (!out) return;
+        memcpy(out, [png bytes], [png length]);
+        *n = (int)[png length];
+    });
+    return out;
+}

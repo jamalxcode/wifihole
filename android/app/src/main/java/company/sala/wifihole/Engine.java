@@ -21,15 +21,17 @@ import org.json.JSONObject;
 /** The shared Go engine (desktop/core), dressed for Android. Everything that matters happens there. */
 final class Engine implements Events, Phone {
     static final class Device {
-        final String id, name, os;
+        final String id, name, os, kind;
         final boolean online;
-        Device(JSONObject o) { id = o.optString("id"); name = o.optString("name"); os = o.optString("os"); online = o.optBoolean("online"); }
+        Device(JSONObject o) { id = o.optString("id"); name = o.optString("name"); os = o.optString("os"); kind = o.optString("kind"); online = o.optBoolean("online"); }
     }
 
     static final class Transfer {
         final String id, peer, peerID, title, state, error;
         final boolean incoming;
         final long seq, total, done;
+        final int count;
+        /** Where a received file is, or the number of one that is being sent. */
         final List<String> saved = new ArrayList<>();
 
         Transfer(JSONObject o) {
@@ -41,6 +43,7 @@ final class Engine implements Events, Phone {
             error = o.optString("error");
             incoming = o.optString("dir").equals("in");
             seq = o.optLong("seq");
+            count = o.optInt("count", 1);
             total = o.optLong("total");
             done = o.optLong("done");
             JSONArray p = o.optJSONArray("paths");
@@ -70,10 +73,10 @@ final class Engine implements Events, Phone {
     private final Map<String, Outgoing> picked = new ConcurrentHashMap<>();
     private final AtomicLong next = new AtomicLong();
 
-    Engine(Context c, String dir, String name, Listener to) throws Exception {
+    Engine(Context c, String dir, String name, String kind, Listener to) throws Exception {
         this.to = to;
         store = new Downloads(c);
-        go = new Wifihole(dir, name, this, this);
+        go = new Wifihole(dir, name, kind, this, this);
     }
 
     void start() throws Exception { go.start(); }
@@ -117,20 +120,22 @@ final class Engine implements Events, Phone {
         } catch (Exception e) { return say(e); }
     }
 
+    Outgoing picked(String token) { return picked.get(token); }
+
     String retry(String id) { try { go.retry(id); return null; } catch (Exception e) { return say(e); } }
 
     private static String say(Exception e) {
-        String s = String.valueOf(e.getMessage());
-        return s.isEmpty() ? "Something went wrong." : s.substring(0, 1).toUpperCase(Locale.ROOT) + s.substring(1);
+        String s = e.getMessage();
+        return s == null || s.isEmpty() ? Words.t("Something went wrong.") : Words.e(s);
     }
 
     static String size(long n) {
-        if (n < 1000) return n + " B";
+        if (n < 1000) return "\u2066" + n + " B\u2069";
         String[] u = {"kB", "MB", "GB", "TB"};
         double v = n;
         int i = -1;
         while (v >= 1000 && i < 3) { v /= 1000; i++; }
-        return String.format(Locale.US, v < 10 ? "%.1f %s" : "%.0f %s", v, u[i]);
+        return "\u2066" + String.format(Locale.US, v < 10 ? "%.1f %s" : "%.0f %s", v, u[i]) + "\u2069"; // keeps the unit behind the number in Arabic
     }
 
     // ---- called by Go, on its own threads

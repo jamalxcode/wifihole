@@ -8,6 +8,8 @@ Everything stays on the local network. There is no server, and the engine contai
 
 **Finding devices.** UDP port 47810, every 4 seconds, by broadcast and directly to devices already found. The packet is AES-256-GCM encrypted with a key derived from the shared one, always padded to the same size, with a fresh nonce. To anyone else it is noise that never repeats. A device with nothing paired sends nothing. Announcements older than 10 minutes get no answer, so a recording can't be used to find a device.
 
+A device may add `kind` (laptop, desktop, phone, tablet) for its picture. Older versions ignore it.
+
 **Same network only.** Before a connection is made or accepted, the other address must be inside a subnet of one of this device's own Wi-Fi or cable adapters. VPNs and mobile data never count.
 
 **Connecting.** TCP. The listener sends 16 random bytes. The caller must answer with an HMAC of them under the shared key, or the connection closes before anything is shown. Then TLS 1.3 with certificates on both sides. The caller checks the fingerprint it expects. Each side proves it has the key, with an HMAC over both fingerprints, and they swap member lists.

@@ -17,7 +17,7 @@ public final class KeepAlive extends Service {
         App app = App.of(this);
         try {
             startForeground(1, app.note(App.KEEP).setAutoCancel(false).setOngoing(true)
-                    .setContentTitle(app.background() ? "Ready to receive on this Wi-Fi" : "Sending or receiving files").build(),
+                    .setContentTitle(Words.t(app.background() ? "Ready to receive on this Wi-Fi" : "Sending or receiving files")).build(),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE);
         } catch (RuntimeException e) { stopSelf(); return START_NOT_STICKY; } // Android refuses this at some moments
         if (app.engine == null || !app.background() && !app.engine.busy()) { stopSelf(); return START_NOT_STICKY; }

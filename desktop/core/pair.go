@@ -155,7 +155,7 @@ func (e *Engine) pairShow(p *pairing, f func(*PairState)) {
 	}
 	p.state.Found = []Device{}
 	for id, x := range p.found {
-		p.state.Found = append(p.state.Found, Device{id, x.Name, x.OS, true})
+		p.state.Found = append(p.state.Found, Device{id, x.Name, x.OS, "", true})
 	}
 	sort.Slice(p.state.Found, func(i, j int) bool { return p.state.Found[i].Name < p.state.Found[j].Name })
 	s := p.state
@@ -346,7 +346,7 @@ func (e *Engine) pairTalk(p *pairing, s *pairSess, c *tls.Conn, client bool, fir
 	if err != nil {
 		return gone
 	}
-	other := Member{shortName(them.Name), osLabel(them.OS)}
+	other := Member{shortName(them.Name), osLabel(them.OS), ""}
 	if member && them.Member {
 		e.mu.Lock()
 		_, known := e.circle.Members[fp]
@@ -426,7 +426,7 @@ func (e *Engine) pairTalk(p *pairing, s *pairSess, c *tls.Conn, client bool, fir
 		if e.circle == nil {
 			e.circle = &Circle{Epoch: 1, Key: hex.EncodeToString(random(32)), Members: map[string]Member{}}
 		}
-		e.circle.Members[me] = Member{name, osName()}
+		e.circle.Members[me] = Member{name, osName(), e.kind}
 		e.circle.Members[fp] = other
 		err := e.saveCircle()
 		st := e.circle.copy()

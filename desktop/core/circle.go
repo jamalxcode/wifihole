@@ -28,6 +28,7 @@ type Circle struct {
 type Member struct {
 	Name string `json:"name"`
 	OS   string `json:"os"`
+	Kind string `json:"kind,omitempty"` // laptop, desktop, phone, tablet; empty from version 2.1 and older
 }
 
 const maxOld = 8
@@ -113,7 +114,7 @@ func (c *Circle) merge(o *Circle) bool {
 	}
 	for k, m := range o.Members {
 		if _, ok := c.Members[k]; !ok && len(k) == 64 {
-			c.Members[k] = Member{shortName(m.Name), osLabel(m.OS)}
+			c.Members[k] = Member{shortName(m.Name), osLabel(m.OS), kindLabel(m.Kind)}
 		}
 	}
 	for _, r := range c.Removed {
@@ -233,7 +234,7 @@ func (e *Engine) admit(fp, key string, m message, role, client, server string) b
 	if key != e.circle.Key { // a key that was retired can't bring in new devices
 		return false
 	}
-	e.circle.Members[fp] = Member{shortName(m.Name), osLabel(m.OS)}
+	e.circle.Members[fp] = Member{shortName(m.Name), osLabel(m.OS), kindLabel(m.Kind)}
 	_ = e.saveCircle()
 	return true
 }

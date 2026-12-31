@@ -3,10 +3,13 @@
     <color name="paper">#1A2354</color>
     <color name="sheet">#26316C</color>
     <color name="ink">#EEF1FF</color>
-    <color name="soft">#B3BDE8</color>
     <color name="line">#5C6BB8</color>
     <color name="rule">#3A478C</color>
-    <color name="pull">#FF8172</color>
     <color name="good">#6FE0B4</color>
     <color name="well">#BECBFF</color>
+    <color name="soft">#BFC8EE</color>
+    <color name="pull">#FF8D80</color>
+    <color name="go">#FFA63D</color>
+    <color name="focus">#8FB2FF</color>
+    <color name="hole">#0B1030</color>
 </resources>

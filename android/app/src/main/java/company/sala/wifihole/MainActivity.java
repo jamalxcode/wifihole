@@ -5,9 +5,12 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
+import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -17,16 +20,20 @@ import android.os.Bundle;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.util.Size;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.widget.Button;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -38,24 +45,30 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public final class MainActivity extends Activity implements App.Screen {
     private static final int PICK = 1, NOTIFY = 2, FOLDER = 3;
 
     private App app;
-    private TextView name, seen, notice, hint, stagedText;
-    private LinearLayout log, stagedBar;
+    private TextView name, seen, notice, hint, stagedText, stagedSize;
+    private LinearLayout log, stagedBar, stagedPics;
     private WellView well;
     private float dp;
 
     private List<Engine.Device> devices = new ArrayList<>();
     private LinearLayout first;
-    private Button add;
+    private Button paste;
     private TextView clear;
     private boolean reading;
     private AlertDialog pairing;
     private LinearLayout pairBox;
     private final Map<String, Row> rows = new HashMap<>();
+    /** Makes the small pictures. They are never saved. */
+    private final ExecutorService art = Executors.newSingleThreadExecutor();
+    /** Cancelled, but Undo still works for a few seconds. */
+    private final Map<String, Runnable> stopping = new HashMap<>();
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -63,6 +76,7 @@ public final class MainActivity extends Activity implements App.Screen {
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false); // no file names in the app switcher
         dp = getResources().getDisplayMetrics().density;
         build();
+        Words.turn(getWindow().getDecorView());
         if (b == null) shared(getIntent());
     }
 
@@ -72,6 +86,7 @@ public final class MainActivity extends Activity implements App.Screen {
         super.onStart();
         app.show(this);
         if (app.engine == null) { notice(app.fatal); return; }
+        for (Row r : rows.values()) { r.markTime = 0; r.rate = 0; }
         devices(app.engine.devices());
         notice(app.notice);
         me();
@@ -81,9 +96,15 @@ public final class MainActivity extends Activity implements App.Screen {
         pair(app.pair);
     }
 
-    @Override protected void onStop() { app.hide(); super.onStop(); }
+    @Override protected void onStop() {
+        for (Map.Entry<String, Runnable> e : new ArrayList<>(stopping.entrySet())) { app.main.removeCallbacks(e.getValue()); e.getValue().run(); }
+        app.hide();
+        super.onStop();
+    }
 
-    @Override protected void onDestroy() { if (pairing != null) pairing.dismiss(); super.onDestroy(); }
+    @Override public void onWindowFocusChanged(boolean has) { super.onWindowFocusChanged(has); if (has) hint(); } // the clipboard can only be seen now
+
+    @Override protected void onDestroy() { if (pairing != null) pairing.dismiss(); art.shutdownNow(); super.onDestroy(); }
 
     /** Shared files can only be read while this screen exists, so leaving hides it instead of closing it. */
     @SuppressWarnings("deprecation")
@@ -106,7 +127,7 @@ public final class MainActivity extends Activity implements App.Screen {
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextSize(15);
+        b.setTextSize(16);
         b.setTextColor(getColor(filled ? R.color.paper : R.color.ink));
         GradientDrawable g = new GradientDrawable();
         g.setCornerRadius(8 * dp);
@@ -135,23 +156,17 @@ public final class MainActivity extends Activity implements App.Screen {
         head.setPadding(px(20), px(12), px(12), px(4));
         LinearLayout me = new LinearLayout(this);
         me.setOrientation(LinearLayout.VERTICAL);
-        name = text("", 21, R.color.ink, true);
+        name = text("", 22, R.color.ink, true);
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.END);
-        seen = text("", 14, R.color.soft, false);
+        seen = text("", 15, R.color.soft, false);
         me.addView(name);
         me.addView(seen);
         LinearLayout.LayoutParams wide = lp(0, WRAP, 1);
         wide.setMarginEnd(px(12));
         head.addView(me, wide);
-        add = button("Pair", false);
-        add.setContentDescription("Pair a device");
-        Button prefs = button("Settings", false);
-        add.setOnClickListener(v -> startPairing());
+        Button prefs = button(Words.t("Settings"), false);
         prefs.setOnClickListener(v -> settings());
-        LinearLayout.LayoutParams gap = lp(WRAP, WRAP, 0);
-        gap.setMarginEnd(px(8));
-        head.addView(add, gap);
         head.addView(prefs);
         root.addView(head);
 
@@ -162,7 +177,7 @@ public final class MainActivity extends Activity implements App.Screen {
         root.addView(notice, lp(FILL, WRAP, 0));
 
         FrameLayout middle = new FrameLayout(this);
-        well = new WellView(this, this::choose);
+        well = new WellView(this, this::choose, this::chooseFolder);
         middle.addView(well);
         first = new LinearLayout(this);
         first.setOrientation(LinearLayout.VERTICAL);
@@ -170,50 +185,77 @@ public final class MainActivity extends Activity implements App.Screen {
         first.setPadding(px(40), 0, px(40), 0);
         ImageView worm = new ImageView(this);
         worm.setImageResource(R.mipmap.icon);
-        first.addView(worm, lp(px(120), px(120), 0));
-        TextView t1 = text("Pair your first device", 22, R.color.ink, true);
+        first.addView(worm, lp(px(140), px(140), 0));
+        TextView t1 = text(Words.t("Pair your first device"), 22, R.color.ink, true);
         t1.setGravity(Gravity.CENTER);
         t1.setPadding(0, px(18), 0, px(6));
         first.addView(t1);
-        TextView t2 = text("Open Wifihole on your computer or other phone, on this same Wi-Fi. You only do this once.", 16, R.color.soft, false);
+        TextView t2 = text(Words.t("Open Wifihole on your computer or other phone, on this same Wi-Fi. You only do this once."), 16, R.color.soft, false);
         t2.setGravity(Gravity.CENTER);
         t2.setPadding(0, 0, 0, px(20));
         first.addView(t2);
-        Button go = button("Pair a device", true);
+        Button go = button(Words.t("Pair a device"), true);
         go.setOnClickListener(v -> startPairing());
         first.addView(go);
         middle.addView(first);
         root.addView(middle, lp(FILL, 0, 1));
 
-        hint = text("", 15, R.color.soft, false);
+        hint = text("", 16, R.color.soft, false);
         hint.setGravity(Gravity.CENTER);
-        hint.setPadding(px(28), px(4), px(28), px(14));
+        hint.setPadding(px(28), px(2), px(28), px(8));
         root.addView(hint, lp(FILL, WRAP, 0));
+        paste = button(Words.t("Paste"), false);
+        paste.setOnClickListener(v -> paste());
+        LinearLayout.LayoutParams pp = lp(WRAP, WRAP, 0);
+        pp.gravity = Gravity.CENTER_HORIZONTAL;
+        pp.bottomMargin = px(12);
+        root.addView(paste, pp);
 
         stagedBar = new LinearLayout(this);
         stagedBar.setGravity(Gravity.CENTER_VERTICAL);
-        stagedBar.setBackgroundColor(getColor(R.color.ink));
-        stagedBar.setPadding(px(20), px(4), px(8), px(4));
-        stagedText = text("", 15, R.color.paper, true);
-        Button unstage = button("Clear", true);
+        GradientDrawable bar = new GradientDrawable();
+        bar.setColor(getColor(R.color.ink));
+        bar.setCornerRadius(12 * dp);
+        stagedBar.setBackground(bar);
+        stagedBar.setPadding(px(12), px(10), px(12), px(10));
+        stagedPics = new LinearLayout(this);
+        stagedBar.addView(stagedPics);
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        stagedText = text("", 16, R.color.paper, true);
+        stagedText.setSingleLine();
+        stagedText.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        stagedSize = text("", 15, R.color.paper, false);
+        words.addView(stagedText);
+        words.addView(stagedSize);
+        LinearLayout.LayoutParams wp = lp(0, WRAP, 1);
+        wp.setMarginStart(px(12));
+        wp.setMarginEnd(px(8));
+        stagedBar.addView(words, wp);
+        Button unstage = button(Words.t("Clear"), true);
+        GradientDrawable edge = new GradientDrawable();
+        edge.setCornerRadius(8 * dp);
+        edge.setStroke(px(1.5f), getColor(R.color.paper));
+        unstage.setBackground(edge);
         unstage.setOnClickListener(v -> stage(new ArrayList<>()));
-        stagedBar.addView(stagedText, lp(0, WRAP, 1));
         stagedBar.addView(unstage);
         stagedBar.setVisibility(View.GONE);
-        root.addView(stagedBar, lp(FILL, WRAP, 0));
+        LinearLayout.LayoutParams sp = lp(FILL, WRAP, 0);
+        sp.setMargins(px(12), 0, px(12), px(12));
+        root.addView(stagedBar, sp);
 
         log = new LinearLayout(this);
         log.setOrientation(LinearLayout.VERTICAL);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        clear = text("Clear list", 14, R.color.soft, true);
+        clear = text(Words.t("Clear list"), 15, R.color.soft, true);
         clear.setGravity(Gravity.CENTER);
         clear.setMinHeight(px(48));
         clear.setOnClickListener(v -> clearList());
         clear.setVisibility(View.GONE);
         ScrollView s = new ScrollView(this) {
             @Override protected void onMeasure(int w, int h) {
-                super.onMeasure(w, MeasureSpec.makeMeasureSpec((int) (getResources().getDisplayMetrics().heightPixels * .34f), MeasureSpec.AT_MOST));
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec((int) (getResources().getDisplayMetrics().heightPixels * .38f), MeasureSpec.AT_MOST));
             }
         };
         s.setBackgroundColor(getColor(R.color.sheet));
@@ -230,11 +272,14 @@ public final class MainActivity extends Activity implements App.Screen {
         if (app.engine == null) return;
         int on = 0;
         for (Engine.Device d : devices) if (d.online) on++;
-        seen.setText(devices.isEmpty() ? "Not paired yet" : on == 1 ? "1 device ready" : on + " devices ready");
-        hint.setVisibility(devices.isEmpty() ? View.GONE : View.VISIBLE);
-        hint.setText(reading ? "Getting your files ready…"
-                : on == 0 ? "Your devices aren't on this Wi-Fi right now. Open Wifihole on them."
-                : app.staged.isEmpty() ? "Tap a device to send it files." : "Tap the device to send to.");
+        seen.setText(devices.isEmpty() ? Words.t("Not paired yet") : on == 1 ? Words.t("1 device ready") : Words.t("{0} devices ready", on));
+        String s = reading ? Words.t("Getting your files ready…")
+                : on == 0 ? Words.t("Your devices aren't on this Wi-Fi right now. Open Wifihole on them.")
+                : !app.staged.isEmpty() ? Words.t("Tap the device to send to.")
+                : app.prefs().getInt("hints", 3) > 0 ? Words.t("Tap a device to choose files.") : "";
+        hint.setText(s);
+        hint.setVisibility(devices.isEmpty() || s.isEmpty() ? View.GONE : View.VISIBLE);
+        paste.setVisibility(on > 0 && !reading && app.staged.isEmpty() && getSystemService(ClipboardManager.class).hasPrimaryClip() ? View.VISIBLE : View.GONE);
     }
 
     // ---- from the engine
@@ -243,13 +288,21 @@ public final class MainActivity extends Activity implements App.Screen {
         devices = d;
         well.setDevices(d);
         first.setVisibility(d.isEmpty() ? View.VISIBLE : View.GONE);
-        add.setVisibility(d.isEmpty() ? View.GONE : View.VISIBLE);
         hint();
     }
 
-    @Override public void notice(String s) { notice.setText(s); notice.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE); }
+    @Override public void notice(String s) { notice.setText(Words.e(s)); notice.setVisibility(s.isEmpty() ? View.GONE : View.VISIBLE); }
 
-    @Override public void transfer(Engine.Transfer t) { row(t); well.setJobs(app.jobs.values()); }
+    @Override public void transfer(Engine.Transfer t, String before) {
+        row(t);
+        well.setJobs(app.jobs.values());
+        if (before.equals(t.state)) return;
+        if (t.state.equals("active") && !t.incoming && (before.isEmpty() || before.equals("connecting"))) well.worm(false);
+        if (!t.state.equals("done")) return;
+        well.ok(t.peerID);
+        if (Build.VERSION.SDK_INT >= 30) well.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+        if (t.incoming) { well.worm(true); app.chime(); }
+    }
 
     // ---- pairing
 
@@ -265,20 +318,20 @@ public final class MainActivity extends Activity implements App.Screen {
         }
         LinearLayout l = pairBox;
         l.removeAllViews();
-        String title, about;
+        String title, about, who = Words.iso(p.peer);
         switch (p.stage) {
-            case "looking": title = "Pair a device"; about = p.found.isEmpty() ? "On your other device, open Wifihole and choose Pair a device too. It will show up here." : "Choose your other device. Its name shows once you're connected."; break;
-            case "code": title = "Is this the number on " + p.peer + " too?"; about = "If both screens show the same number, they are talking straight to each other."; break;
-            case "waiting": title = "Now confirm on " + p.peer; about = "Choose Yes, pair there as well."; break;
-            case "done": title = "Paired with " + p.peer; about = "That's it. From now on, files between them arrive without asking."; break;
-            default: title = "Not paired"; about = p.error;
+            case "looking": title = Words.t("Pair a device"); about = p.found.isEmpty() ? Words.t("On your other device, open Wifihole and choose Pair a device too. It will show up here.") : Words.t("Choose your other device. Its name shows once you're connected."); break;
+            case "code": title = Words.t("Is this the number on {0} too?", who); about = Words.t("If both screens show the same number, they are talking straight to each other."); break;
+            case "waiting": title = Words.t("Now confirm on {0}", who); about = Words.t("Choose Yes, pair there as well."); break;
+            case "done": title = Words.t("Paired with {0}", who); about = Words.t("That's it. From now on, files between them arrive without asking."); break;
+            default: title = Words.t("Not paired"); about = Words.e(p.error);
         }
         l.addView(text(title, 20, R.color.ink, true));
-        TextView a = text(about, 15, R.color.soft, false);
+        TextView a = text(about, 16, R.color.soft, false);
         a.setPadding(0, px(4), 0, px(14));
         l.addView(a);
         if (p.stage.equals("looking")) for (Engine.Device d : p.found) {
-            Button b = button(d.name, false);
+            Button b = button(Words.t(d.name), false);
             b.setOnClickListener(v -> { b.setEnabled(false); app.engine.pairPick(d.id); });
             LinearLayout.LayoutParams q = lp(FILL, WRAP, 0);
             q.bottomMargin = px(10);
@@ -287,6 +340,7 @@ public final class MainActivity extends Activity implements App.Screen {
         if (p.stage.equals("code") || p.stage.equals("waiting")) {
             TextView c = text(p.code.substring(0, 3) + " " + p.code.substring(3), 46, R.color.ink, true);
             c.setGravity(Gravity.CENTER);
+            c.setTextDirection(View.TEXT_DIRECTION_LTR);
             c.setLetterSpacing(.05f);
             c.setPadding(0, px(8), 0, px(20));
             l.addView(c, lp(FILL, WRAP, 0));
@@ -294,10 +348,10 @@ public final class MainActivity extends Activity implements App.Screen {
         View.OnClickListener stop = v -> { app.engine.pairStop(); app.pair = new Engine.PairState(); pair(app.pair); };
         View.OnClickListener start = v -> startPairing();
         switch (p.stage) {
-            case "code": buttons(l, "No", v -> app.engine.pairConfirm(false), "Yes, pair", v -> app.engine.pairConfirm(true)); break;
-            case "done": buttons(l, "Pair another", start, "Done", stop); break;
-            case "error": buttons(l, "Close", stop, "Try again", start); break;
-            default: buttons(l, "Cancel", stop, null, null);
+            case "code": buttons(l, Words.t("No"), v -> app.engine.pairConfirm(false), Words.t("Yes, pair"), v -> app.engine.pairConfirm(true)); break;
+            case "done": buttons(l, Words.t("Pair another"), start, Words.t("Done"), stop); break;
+            case "error": buttons(l, Words.t("Close"), stop, Words.t("Try again"), start); break;
+            default: buttons(l, Words.t("Cancel"), stop, null, null);
         }
     }
 
@@ -320,40 +374,42 @@ public final class MainActivity extends Activity implements App.Screen {
 
     private void choose(Engine.Device p) {
         if (reading) return;
-        if (!p.online) { toast(p.name + " isn't on this Wi-Fi right now. Open Wifihole there first."); app.engine.refresh(); return; }
+        if (!p.online) { toast(Words.t("{0} isn't on this Wi-Fi right now. Open Wifihole there first.", Words.iso(p.name))); app.engine.refresh(); return; }
         if (!app.staged.isEmpty()) { if (send(p.id, app.staged)) stage(new ArrayList<>()); return; }
         app.target = p.id;
-        LinearLayout l = sheet();
-        TextView t = text("Send to " + p.name, 20, R.color.ink, true);
-        t.setPadding(0, 0, 0, px(14));
-        l.addView(t);
-        Button files = button("Choose files", true), folder = button("Choose a folder", false), close = button("Close", false);
-        LinearLayout.LayoutParams gap = lp(FILL, WRAP, 0);
-        gap.bottomMargin = px(10);
-        l.addView(files, gap);
-        l.addView(folder, gap);
-        l.addView(close, lp(FILL, WRAP, 0));
-        AlertDialog d = dialog(l);
-        files.setOnClickListener(v -> {
-            d.dismiss();
-            open(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), PICK);
-        });
-        folder.setOnClickListener(v -> {
-            d.dismiss();
-            open(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(DocumentsContract.EXTRA_INITIAL_URI,
-                    DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents")), FOLDER);
-        });
-        close.setOnClickListener(v -> d.dismiss());
-        d.show();
+        open(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), PICK);
+    }
+
+    private void chooseFolder(Engine.Device p) {
+        if (reading) return;
+        app.target = p.id;
+        open(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(DocumentsContract.EXTRA_INITIAL_URI,
+                DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Documents")), FOLDER);
+    }
+
+    /** What was copied: files, a picture, a link or text. Read only when the button is pressed. */
+    private void paste() {
+        ClipData c = getSystemService(ClipboardManager.class).getPrimaryClip();
+        if (c == null || c.getItemCount() == 0) return;
+        Set<Uri> u = new LinkedHashSet<>();
+        clip(c, u);
+        if (!u.isEmpty()) { read(() -> files(u), null); return; }
+        CharSequence s = c.getItemAt(0).coerceToText(this);
+        if (s == null || s.toString().trim().isEmpty()) toast(Words.t("There is nothing to paste"));
+        else read(() -> new ArrayList<>(List.of(Outgoing.text(this, s.toString()))), null);
     }
 
     private void open(Intent i, int code) {
-        try { startActivityForResult(i, code); } catch (RuntimeException e) { toast("This phone has no file picker. Share files to Wifihole from another app."); }
+        try { startActivityForResult(i, code); } catch (RuntimeException e) { toast(Words.t("This phone has no file picker. Share files to Wifihole from another app.")); }
     }
 
     private boolean send(String device, List<Outgoing> l) {
         String wrong = app.engine.send(device, l);
         if (wrong != null) toast(wrong);
+        else { // the hint goes away after a few sends
+            int left = app.prefs().getInt("hints", 3);
+            if (left > 0) app.prefs().edit().putInt("hints", left - 1).apply();
+        }
         app.wake();
         return wrong == null;
     }
@@ -401,7 +457,7 @@ public final class MainActivity extends Activity implements App.Screen {
         List<Outgoing> l = new ArrayList<>();
         for (Uri u : uris) try { l.add(Outgoing.of(this, u)); } catch (IOException | RuntimeException e) { /* counted below */ }
         int bad = uris.size() - l.size();
-        if (bad > 0) app.main.post(() -> toast(bad == 1 ? "One file couldn't be opened." : bad + " files couldn't be opened."));
+        if (bad > 0) app.main.post(() -> toast(bad == 1 ? Words.t("One file couldn't be opened.") : Words.t("Files that couldn't be opened: {0}", bad)));
         return l;
     }
 
@@ -411,7 +467,7 @@ public final class MainActivity extends Activity implements App.Screen {
         new Thread(() -> {
             List<Outgoing> l = new ArrayList<>();
             String wrong = null;
-            try { l = r.read(); } catch (IOException | RuntimeException e) { wrong = "Couldn't open that. " + e.getMessage(); }
+            try { l = r.read(); } catch (IOException | RuntimeException e) { wrong = Words.t("Couldn't open that.") + " " + Words.e(e.getMessage()); }
             List<Outgoing> got = l;
             String w = wrong;
             app.main.post(() -> {
@@ -427,53 +483,138 @@ public final class MainActivity extends Activity implements App.Screen {
     private void stage(List<Outgoing> l) {
         app.staged = l;
         stagedBar.setVisibility(l.isEmpty() ? View.GONE : View.VISIBLE);
-        if (!l.isEmpty()) stagedText.setText(l.size() == 1 ? l.get(0).name + " is ready to send" : l.size() + " files are ready to send");
+        stagedPics.removeAllViews();
+        if (!l.isEmpty()) {
+            long total = 0;
+            for (Outgoing o : l) total += o.size;
+            stagedText.setText(l.size() == 1 ? l.get(0).name : Words.files(l.size()));
+            stagedSize.setText(Engine.size(total));
+            for (int i = 0; i < Math.min(3, l.size()); i++) {
+                Outgoing o = l.get(i);
+                ImageView v = picture(48, R.color.paper);
+                v.setImageResource(icon(o.name, 1));
+                LinearLayout.LayoutParams p = lp(px(48), px(48), 0);
+                if (i > 0) p.setMarginStart(px(-22));
+                v.setElevation(i * dp);
+                stagedPics.addView(v, p);
+                art.execute(() -> show(v, o.picture(px(48))));
+            }
+        }
         hint();
+    }
+
+    // ---- small pictures
+
+    private ImageView picture(int size, int back) {
+        ImageView v = new ImageView(this);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(getColor(back));
+        g.setCornerRadius(8 * dp);
+        v.setBackground(g);
+        v.setPadding(px(size / 4.5f), px(size / 4.5f), px(size / 4.5f), px(size / 4.5f));
+        v.setImageTintList(ColorStateList.valueOf(getColor(back == R.color.paper && size == 48 ? R.color.ink : R.color.soft)));
+        v.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View w, Outline o) { o.setRoundRect(0, 0, w.getWidth(), w.getHeight(), 8 * dp); }
+        });
+        v.setClipToOutline(true);
+        return v;
+    }
+
+    /** Puts the picture in place of the icon. Called from another thread. */
+    private void show(ImageView v, Bitmap b) {
+        if (b != null) app.main.post(() -> {
+            v.setImageTintList(null);
+            v.setPadding(0, 0, 0, 0);
+            v.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            v.setImageBitmap(b);
+        });
+    }
+
+    private static int icon(String name, int count) {
+        if (count > 1) return R.drawable.ic_files;
+        String x = name.substring(name.lastIndexOf('.') + 1).toLowerCase(java.util.Locale.ROOT), type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(x);
+        if (List.of("zip", "rar", "7z", "tar", "gz", "dmg", "iso").contains(x)) return R.drawable.ic_zip;
+        if (type == null || name.indexOf('.') < 0) return R.drawable.ic_file;
+        if (type.startsWith("image/")) return R.drawable.ic_photo;
+        if (type.startsWith("video/")) return R.drawable.ic_film;
+        if (type.startsWith("audio/")) return R.drawable.ic_music;
+        return type.startsWith("text/") || type.contains("pdf") || type.contains("document") || type.contains("msword") || type.contains("sheet") || type.contains("presentation") ? R.drawable.ic_text : R.drawable.ic_file;
     }
 
     // ---- the list of transfers
 
     private final class Row {
-        final LinearLayout box = new LinearLayout(MainActivity.this);
-        final TextView title = text("", 16, R.color.ink, true), info = text("", 14, R.color.soft, false);
+        final LinearLayout box = new LinearLayout(MainActivity.this), acts = new LinearLayout(MainActivity.this);
+        final TextView title = text("", 16, R.color.ink, true), info = text("", 15, R.color.soft, false);
         final ProgressBar bar = new ProgressBar(MainActivity.this, null, android.R.attr.progressBarStyleHorizontal);
-        final Button act = button("", false);
+        final ImageView pic = picture(44, R.color.paper);
+        String now = "";
+        boolean drawn;
         long markTime, markDone;
         double rate;
 
         Row() {
             box.setGravity(Gravity.CENTER_VERTICAL);
-            box.setPadding(px(20), px(10), px(12), px(10));
+            box.setPadding(px(16), px(10), px(12), px(10));
+            LinearLayout.LayoutParams q = lp(px(44), px(44), 0);
+            q.setMarginEnd(px(12));
+            pic.setImageTintList(ColorStateList.valueOf(getColor(R.color.soft)));
+            box.addView(pic, q);
             LinearLayout l = new LinearLayout(MainActivity.this);
             l.setOrientation(LinearLayout.VERTICAL);
             title.setSingleLine();
             title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            title.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
+            info.setTextAlignment(View.TEXT_ALIGNMENT_VIEW_START);
             bar.setMax(1000);
-            bar.setProgressTintList(ColorStateList.valueOf(getColor(R.color.pull)));
+            bar.setProgressTintList(ColorStateList.valueOf(getColor(R.color.go)));
             l.addView(title);
             l.addView(info);
             l.addView(bar, lp(FILL, WRAP, 0));
             LinearLayout.LayoutParams p = lp(0, WRAP, 1);
-            p.setMarginEnd(px(12));
+            p.setMarginEnd(px(10));
             box.addView(l, p);
-            box.addView(act);
+            acts.setOrientation(LinearLayout.VERTICAL);
+            box.addView(acts);
         }
     }
 
+    private static String left(double s) {
+        if (s < 5) return Words.t("A few seconds left");
+        if (s < 55) return Words.t("About {0} seconds left", (int) Math.ceil(s / 5) * 5);
+        if (s < 90) return Words.t("About a minute left");
+        if (s < 3300) return Words.t("About {0} minutes left", Math.round(s / 60));
+        return s < 5400 ? Words.t("About an hour left") : Words.t("About {0} hours left", Math.round(s / 3600));
+    }
+
     private void row(Engine.Transfer t) {
+        if (t == null) return;
         Row r = rows.get(t.id);
         if (r == null) {
             r = new Row();
+            r.pic.setImageResource(icon(t.title, t.count));
             rows.put(t.id, r);
             log.addView(r.box, 0);
             while (log.getChildCount() > 30) log.removeViewAt(log.getChildCount() - 1);
         }
         boolean active = t.state.equals("active"), done = t.state.equals("done"), paused = t.state.equals("paused");
-        r.title.setText(t.title);
+        if (!r.drawn && t.count == 1 && t.saved.size() == 1 && (done || !t.incoming)) {
+            r.drawn = true;
+            ImageView v = r.pic;
+            String at = t.saved.get(0);
+            Outgoing o = t.incoming ? null : app.engine.picked(at);
+            art.execute(() -> {
+                if (o != null) { show(v, o.picture(px(44))); return; }
+                if (t.incoming) try { show(v, getContentResolver().loadThumbnail(Uri.parse(at), new Size(px(44), px(44)), null)); } catch (IOException | RuntimeException e) { /* it has no picture */ }
+            });
+        }
+        if (t.finished()) { Runnable x = stopping.remove(t.id); if (x != null) app.main.removeCallbacks(x); }
+        boolean going = stopping.containsKey(t.id);
+        r.title.setText(t.count > 1 && t.title.matches("\\d+ files") ? Words.files(t.count) : t.title);
         r.bar.setVisibility(active || paused ? View.VISIBLE : View.GONE);
         r.bar.setProgress(t.total == 0 ? 1000 : (int) (t.done * 1000 / t.total));
-        String who = (t.incoming ? "From " : "To ") + t.peer;
-        String s;
+        r.bar.setAlpha(paused ? .5f : 1);
+        String peer = Words.iso(t.peer), who = Words.t(t.incoming ? "From {0}" : "To {0}", peer), s;
         if (active) {
             long now = System.currentTimeMillis();
             if (r.markTime == 0) { r.markTime = now; r.markDone = t.done; }
@@ -483,24 +624,49 @@ public final class MainActivity extends Activity implements App.Screen {
                 r.markTime = now;
                 r.markDone = t.done;
             }
-            s = who + ". " + Engine.size(t.done) + " of " + Engine.size(t.total) + (r.rate > 0 ? ", " + Engine.size((long) r.rate) + "/s" : "");
-        } else if (done) s = (t.incoming ? "Received from " : "Sent to ") + t.peer + ". " + Engine.size(t.total);
-        else if (paused) s = "Paused at " + Engine.size(t.done) + ". It continues when " + t.peer + " is back on the Wi-Fi.";
-        else if (t.state.equals("connecting")) s = who + ". Connecting…";
-        else s = t.error.contains(t.peer) ? t.error : who + ". " + t.error;
+        }
+        double secs = active && r.rate > 0 ? (t.total - t.done) / r.rate : -1;
+        if (going) s = Words.t("Stopping…");
+        else if (active) s = who + "\n" + Words.t("{0} of {1}", Engine.size(t.done), Engine.size(t.total)) + "\n" + (secs < 0 ? "" : left(secs));
+        else if (done) s = Words.t(t.incoming ? "Received" : "Sent") + " " + Words.t(t.incoming ? "from {0}" : "to {0}", peer) + ". " + Engine.size(t.total);
+        else if (paused) s = Words.t("Paused at {0}. It continues when {1} is back on the Wi-Fi.", Engine.size(t.done), peer);
+        else if (t.state.equals("connecting")) s = who + ". " + Words.t("Connecting…");
+        else s = t.error.contains(t.peer) ? Words.e(t.error) : who + ". " + Words.e(t.error);
         r.info.setText(s);
         r.info.setTextColor(getColor(done ? R.color.good : t.state.equals("failed") ? R.color.pull : R.color.soft));
         boolean over = false;
         for (Engine.Transfer j : app.jobs.values()) over |= j.finished();
         clear.setVisibility(over ? View.VISIBLE : View.GONE);
-        boolean open = done && t.incoming && !t.saved.isEmpty(), retry = t.finished() && !done && app.engine.canRetry(t.id);
-        r.act.setVisibility(open || retry || !t.finished() ? View.VISIBLE : View.GONE);
-        r.act.setText(open ? t.saved.size() == 1 ? "Open" : "Show" : retry ? "Retry" : "Cancel");
-        r.act.setOnClickListener(v -> {
-            if (open) open(t);
-            else if (!retry) app.engine.cancel(t.id);
-            else { String wrong = app.engine.retry(t.id); if (wrong != null) toast(wrong); }
-        });
+        String want = going ? "Undo" : !t.finished() ? "Cancel" : done ? !t.incoming || t.saved.isEmpty() ? "" : t.saved.size() == 1 ? "Open,Show" : "Show" : app.engine.canRetry(t.id) ? "Retry" : "";
+        if (want.equals(r.now)) return; // keep the same buttons while progress ticks, so a tap always lands
+        r.now = want;
+        r.acts.removeAllViews();
+        if (!want.isEmpty()) for (String w : want.split(",")) {
+            Button b = button(Words.t(w), false);
+            b.setOnClickListener(v -> act(w, t.id));
+            LinearLayout.LayoutParams p = lp(FILL, WRAP, 0);
+            if (r.acts.getChildCount() > 0) p.topMargin = px(6);
+            r.acts.addView(b, p);
+        }
+    }
+
+    private void act(String what, String id) {
+        Engine.Transfer t = app.jobs.get(id);
+        if (t == null) return;
+        switch (what) {
+            case "Open": open(t); break;
+            case "Show": downloads(); break;
+            case "Retry": { String wrong = app.engine.retry(id); if (wrong != null) toast(wrong); break; }
+            case "Undo": app.main.removeCallbacks(stopping.remove(id)); row(t); break;
+            default:
+                Row r = rows.get(id);
+                boolean soon = r != null && r.rate > 0 && (t.total - t.done) / r.rate < 10;
+                if (t.state.equals("connecting") || t.state.equals("active") && soon) { app.engine.cancel(id); break; } // no time to change your mind
+                Runnable x = () -> { stopping.remove(id); app.engine.cancel(id); };
+                stopping.put(id, x);
+                app.main.postDelayed(x, 5000);
+                row(t);
+        }
     }
 
     /** The list lives in memory only, and this empties it early. */
@@ -515,13 +681,13 @@ public final class MainActivity extends Activity implements App.Screen {
 
     private void open(Engine.Transfer t) {
         try {
-            if (t.saved.size() == 1) {
-                Uri u = Uri.parse(t.saved.get(0));
-                startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(u, getContentResolver().getType(u)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
-                return;
-            }
-        } catch (RuntimeException e) { toast("No app here opens this kind of file. It's in Downloads, Wifihole."); }
-        try { startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)); } catch (RuntimeException e) { toast("It's in Downloads, Wifihole."); }
+            Uri u = Uri.parse(t.saved.get(0));
+            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(u, getContentResolver().getType(u)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        } catch (RuntimeException e) { toast(Words.t("No app here opens this kind of file. It's in Downloads, Wifihole.")); }
+    }
+
+    private void downloads() {
+        try { startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)); } catch (RuntimeException e) { toast(Words.t("It's in Downloads, Wifihole.")); }
     }
 
     private LinearLayout sheet() {
@@ -534,6 +700,7 @@ public final class MainActivity extends Activity implements App.Screen {
     private AlertDialog dialog(View v) {
         ScrollView s = new ScrollView(this);
         s.addView(v);
+        Words.turn(s);
         AlertDialog d = new AlertDialog.Builder(this).setView(s).create();
         GradientDrawable g = new GradientDrawable();
         g.setColor(getColor(R.color.sheet));
@@ -552,7 +719,7 @@ public final class MainActivity extends Activity implements App.Screen {
         s.setChecked(on);
         s.setMinHeight(px(48));
         l.addView(s, lp(FILL, WRAP, 0));
-        TextView t = text(about, 14, R.color.soft, false);
+        TextView t = text(about, 15, R.color.soft, false);
         t.setPadding(0, 0, px(60), px(10));
         l.addView(t);
         return s;
@@ -561,9 +728,17 @@ public final class MainActivity extends Activity implements App.Screen {
     private void settings() {
         if (app.engine == null) return;
         LinearLayout l = sheet();
-        l.addView(text("Settings", 20, R.color.ink, true));
-        TextView nl = text("Name of this phone", 14, R.color.soft, false);
-        nl.setPadding(0, px(14), 0, 0);
+        l.addView(text(Words.t("Settings"), 21, R.color.ink, true));
+        AlertDialog[] self = {null};
+        if (!devices.isEmpty()) {
+            Button m = button(Words.t("My devices") + "  (" + devices.size() + ")", false);
+            m.setOnClickListener(v -> { self[0].dismiss(); mine(); });
+            LinearLayout.LayoutParams q = lp(FILL, WRAP, 0);
+            q.topMargin = px(14);
+            l.addView(m, q);
+        }
+        TextView nl = text(Words.t("Name of this phone"), 15, R.color.soft, false);
+        nl.setPadding(0, px(16), 0, 0);
         l.addView(nl);
         EditText e = new EditText(this);
         e.setText(app.engine.name());
@@ -571,45 +746,89 @@ public final class MainActivity extends Activity implements App.Screen {
         e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
         e.setFilters(new InputFilter[]{new InputFilter.LengthFilter(40)});
         l.addView(e, lp(FILL, WRAP, 0));
-        Switch back = toggle(l, "Receive in the background", "Files can reach you when the app is closed. Android shows a small notification while this is on.", app.background());
+        Switch back = toggle(l, Words.t("Receive in the background"), Words.t("Files can reach you when the app is closed. Android shows a small notification while this is on."), app.background());
         back.setOnCheckedChangeListener((v, on) -> {
             if (on && Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
                 requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
             app.setBackground(on);
         });
-        TextView w = text("Received files go to Downloads, Wifihole.", 14, R.color.soft, false);
-        l.addView(w);
-        AlertDialog[] self = {null};
-        if (!devices.isEmpty()) {
-            TextView h = text("My devices", 16, R.color.ink, true);
-            h.setPadding(0, px(16), 0, px(4));
-            l.addView(h);
+        Switch sound = toggle(l, Words.t("Play a soft sound when files arrive"), Words.t("Received files go to Downloads, Wifihole."), !app.prefs().getBoolean("quiet", false));
+        sound.setOnCheckedChangeListener((v, on) -> { app.prefs().edit().putBoolean("quiet", !on).apply(); app.chime(); });
+        l.addView(text(Words.t("Language"), 16, R.color.ink, true));
+        String lang = app.prefs().getString("lang", "");
+        RadioGroup g = new RadioGroup(this);
+        String[][] all = {{"", Words.t("Same as this phone")}, {"en", "English"}, {"ar", "العربية"}};
+        for (String[] a : all) {
+            RadioButton b = new RadioButton(this);
+            b.setId(View.generateViewId());
+            b.setText(a[1]);
+            b.setTextSize(16);
+            b.setTextColor(getColor(R.color.ink));
+            b.setMinHeight(px(48));
+            g.addView(b, new RadioGroup.LayoutParams(FILL, WRAP));
+            if (a[0].equals(lang)) b.setChecked(true);
+            b.setOnClickListener(v -> {
+                if (a[0].equals(app.prefs().getString("lang", ""))) return;
+                app.prefs().edit().putString("lang", a[0]).apply();
+                app.speak();
+                self[0].dismiss();
+                recreate();
+            });
         }
-        for (Engine.Device k : devices) {
-            LinearLayout r = new LinearLayout(this);
-            r.setGravity(Gravity.CENTER_VERTICAL);
-            r.addView(text(k.name, 15, R.color.ink, false), lp(0, WRAP, 1));
-            Button b = button("Remove", false);
-            b.setOnClickListener(v -> sure("Remove " + k.name + "?", "It can no longer send to or receive from any of your devices.", "Remove", () -> { l.removeView(r); app.engine.remove(k.id); }));
-            r.addView(b);
-            LinearLayout.LayoutParams q = lp(FILL, WRAP, 0);
-            q.bottomMargin = px(6);
-            l.addView(r, q);
-        }
-        if (!devices.isEmpty()) {
-            Button f = button("Forget all devices", false);
-            f.setOnClickListener(v -> sure("Forget all devices?", "This phone leaves your other devices and must be paired again.", "Forget all", () -> { self[0].dismiss(); app.engine.leave(); }));
-            l.addView(f, lp(FILL, WRAP, 0));
-        }
-        Button ok = button("Done", true);
+        l.addView(g);
+        Button ok = button(Words.t("Done"), true);
         LinearLayout.LayoutParams p = lp(FILL, WRAP, 0);
-        p.topMargin = px(18);
+        p.topMargin = px(12);
         l.addView(ok, p);
         AlertDialog d = dialog(l);
         self[0] = d;
         ok.setOnClickListener(v -> d.dismiss());
         d.setOnDismissListener(x -> { String n = e.getText().toString(); if (!n.equals(app.engine.name())) app.engine.setName(n); me(); });
         d.show();
+    }
+
+    /** Pairing and removing, apart from the everyday settings. */
+    private void mine() {
+        LinearLayout l = sheet();
+        TextView h = text(Words.t("My devices"), 21, R.color.ink, true);
+        h.setPadding(0, 0, 0, px(8));
+        l.addView(h);
+        AlertDialog[] self = {null};
+        for (Engine.Device k : devices) {
+            LinearLayout r = new LinearLayout(this);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            ImageView i = new ImageView(this);
+            i.setImageResource(WellView.icon(k));
+            i.setImageTintList(ColorStateList.valueOf(getColor(R.color.ink)));
+            LinearLayout.LayoutParams z = lp(px(28), px(28), 0);
+            z.setMarginEnd(px(12));
+            r.addView(i, z);
+            TextView n = text(Words.iso(k.name) + "\n" + Words.t(k.online ? "Ready" : "Away"), 16, R.color.ink, false);
+            LinearLayout.LayoutParams w = lp(0, WRAP, 1);
+            w.setMarginEnd(px(8));
+            r.addView(n, w);
+            Button b = button(Words.t("Remove"), false);
+            b.setContentDescription(Words.t("Remove {0}", k.name));
+            b.setOnClickListener(v -> sure(Words.t("Remove {0}?", Words.iso(k.name)), Words.t("It can no longer send to or receive from any of your devices."), Words.t("Remove"), () -> { l.removeView(r); app.engine.remove(k.id); }));
+            r.addView(b);
+            LinearLayout.LayoutParams q = lp(FILL, WRAP, 0);
+            q.bottomMargin = px(10);
+            l.addView(r, q);
+        }
+        LinearLayout.LayoutParams q = lp(FILL, WRAP, 0);
+        q.topMargin = px(8);
+        Button more = button(Words.t("Pair another device"), false);
+        more.setOnClickListener(v -> { self[0].dismiss(); startPairing(); });
+        l.addView(more, q);
+        Button f = button(Words.t("Forget all devices"), false);
+        f.setTextColor(getColor(R.color.pull));
+        f.setOnClickListener(v -> sure(Words.t("Forget all devices?"), Words.t("This phone leaves your other devices and must be paired again."), Words.t("Forget all"), () -> { self[0].dismiss(); app.engine.leave(); }));
+        l.addView(f, q);
+        Button ok = button(Words.t("Done"), true);
+        ok.setOnClickListener(v -> self[0].dismiss());
+        l.addView(ok, q);
+        self[0] = dialog(l);
+        self[0].show();
     }
 
     private void sure(String title, String about, String yes, Runnable f) {
@@ -619,13 +838,13 @@ public final class MainActivity extends Activity implements App.Screen {
         a.setPadding(0, px(6), 0, px(16));
         l.addView(a);
         AlertDialog d = dialog(l);
-        buttons(l, "Keep", v -> d.dismiss(), yes, v -> { d.dismiss(); f.run(); });
+        buttons(l, Words.t("Keep"), v -> d.dismiss(), yes, v -> { d.dismiss(); f.run(); });
         d.show();
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
         super.onRequestPermissionsResult(code, p, r);
         if (code == NOTIFY && (r.length == 0 || r[0] != PackageManager.PERMISSION_GRANTED))
-            toast("Files still arrive, but without notifications you'll only see them when you open Wifihole.");
+            toast(Words.t("Files still arrive, but without notifications you'll only see them when you open Wifihole."));
     }
 }

@@ -7,8 +7,8 @@ android {
         applicationId 'company.sala.wifihole'
         minSdk 29
         targetSdk 34
-        versionCode 3
-        versionName '2.1.0'
+        versionCode 4
+        versionName '2.2.0'
     }
     signingConfigs {
         release {
@@ -20,6 +20,8 @@ android {
             keyPassword System.getenv('WIFIHOLE_KEY_PASS') ?: 'testing'
         }
     }
+    // The Arabic words are shared with the computers.
+    sourceSets { main { assets.srcDirs += ['../../desktop/frontend/words'] } }
     buildTypes { release { minifyEnabled false; signingConfig signingConfigs.release } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_11; targetCompatibility JavaVersion.VERSION_11 }
     lint { abortOnError true; checkReleaseBuilds true; disable 'OldTargetApi', 'GradleDependency', 'HardcodedText', 'SetTextI18n' }

@@ -23,7 +23,7 @@ import (
 	"wifihole/core"
 )
 
-//go:embed frontend/index.html frontend/app.js frontend/style.css frontend/icon.png
+//go:embed frontend/index.html frontend/app.js frontend/style.css frontend/icon.png frontend/worm.webp frontend/words/ar.json
 var files embed.FS
 
 type App struct {
@@ -50,10 +50,10 @@ func main() {
 	a.take(sendArgs(os.Args[1:]))
 	err = wails.Run(&options.App{
 		Title:             title,
-		Width:             460,
-		Height:            700,
-		MinWidth:          380,
-		MinHeight:         560,
+		Width:             520,
+		Height:            780,
+		MinWidth:          420,
+		MinHeight:         620,
 		WindowStartState:  start,
 		HideWindowOnClose: goruntime.GOOS == "darwin",
 		AssetServer:       &assetserver.Options{Assets: assets},
@@ -130,7 +130,9 @@ func (a *App) start(ctx context.Context) {
 			Transfer: a.transfer,
 		})
 	}
+	_ = os.RemoveAll(pasteDir())
 	if err == nil {
+		a.eng.SetKind(deviceKind())
 		err = a.eng.Start()
 	}
 	if err != nil {
@@ -150,10 +152,10 @@ func (a *App) mayClose(ctx context.Context) (prevent bool) {
 	if a.eng == nil || !a.eng.Busy() {
 		return false
 	}
-	const quit, stay = "Quit", "Keep going"
+	quit, stay := a.say("Quit"), a.say("Keep going")
 	got, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
-		Type: runtime.QuestionDialog, Title: "Quit Wifihole?",
-		Message: "A transfer isn't finished. If you quit now it stops, and continues the next time the same files are sent.",
+		Type: runtime.QuestionDialog, Title: a.say("Quit Wifihole?"),
+		Message: a.say("A transfer isn't finished. If you quit now it stops, and continues the next time the same files are sent."),
 		Buttons: []string{quit, stay}, DefaultButton: stay, CancelButton: stay,
 	})
 	return err == nil && got != quit && got != "Yes" // Windows has its own button names
@@ -162,6 +164,7 @@ func (a *App) mayClose(ctx context.Context) (prevent bool) {
 func (a *App) stop() {
 	if a.eng != nil {
 		a.eng.Close()
+		_ = os.RemoveAll(pasteDir()) // nothing that was pasted stays behind
 	}
 }
 
@@ -203,18 +206,23 @@ type State struct {
 	Login    bool            `json:"login"`
 	Menu     bool            `json:"menu"`
 	Platform string          `json:"platform"`
+	Lang     string          `json:"lang"`   // the one in use
+	Chosen   string          `json:"chosen"` // the one picked in Settings
+	Quiet    bool            `json:"quiet"`
+	Learned  bool            `json:"learned"`
 	Notice   string          `json:"notice"`
 	Staged   []string        `json:"staged"`
 	Jobs     []core.Transfer `json:"jobs"`
 }
 
 func (a *App) State() State {
-	s := State{Devices: []core.Device{}, Notice: a.fatal, Jobs: []core.Transfer{}, Platform: goruntime.GOOS}
+	s := State{Devices: []core.Device{}, Notice: a.fatal, Jobs: []core.Transfer{}, Platform: goruntime.GOOS, Lang: a.lang()}
 	if a.eng == nil {
 		return s
 	}
 	c := a.eng.Settings()
 	s.Devices, s.Name, s.Folder, s.Menu, s.Login = a.eng.Devices(), c.Name, c.Folder, !c.NoMenu, loginGet()
+	s.Chosen, s.Quiet, s.Learned = c.Lang, c.Quiet, c.Learned
 	a.mu.Lock()
 	s.Staged = append([]string{}, a.staged...)
 	for _, t := range a.last {
@@ -247,11 +255,11 @@ func (a *App) ready() error {
 }
 
 func (a *App) PickFiles() ([]string, error) {
-	return runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose files to send"})
+	return runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{Title: a.say("Choose files to send")})
 }
 
 func (a *App) PickFolder() (string, error) {
-	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose a folder to send"})
+	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: a.say("Choose a folder to send")})
 }
 
 func (a *App) Send(peer string, paths []string) error {
@@ -342,7 +350,7 @@ func (a *App) ChangeFolder() error {
 	if err := a.ready(); err != nil {
 		return err
 	}
-	d, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Save received files in", CanCreateDirectories: true})
+	d, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: a.say("Save received files in"), CanCreateDirectories: true})
 	if err != nil || d == "" {
 		return err
 	}

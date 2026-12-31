@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,6 +33,75 @@ func explore(folder, target string) {
 }
 
 func services(*App) {}
+
+var (
+	shell32   = syscall.NewLazyDLL("shell32.dll")
+	kernel32  = syscall.NewLazyDLL("kernel32.dll")
+	execute   = shell32.NewProc("ShellExecuteW")
+	dropped   = shell32.NewProc("DragQueryFileW")
+	openClip  = user32.NewProc("OpenClipboard")
+	closeClip = user32.NewProc("CloseClipboard")
+	fromClip  = user32.NewProc("GetClipboardData")
+	beep      = user32.NewProc("MessageBeep")
+	power     = kernel32.NewProc("GetSystemPowerStatus")
+	language  = kernel32.NewProc("GetUserDefaultUILanguage")
+)
+
+func chime() { beep.Call(0x40) }
+
+// openFile does what a double-click does, warnings about unknown programs included.
+func openFile(p string) error {
+	verb, _ := syscall.UTF16PtrFromString("open")
+	path, err := syscall.UTF16PtrFromString(p)
+	if err != nil {
+		return err
+	}
+	if r, _, _ := execute.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(path)), 0, 0, 1); r <= 32 {
+		return errors.New("no app here opens this kind of file")
+	}
+	return nil
+}
+
+// clipFiles lists the files that were copied in Explorer.
+func clipFiles() []string {
+	goruntime.LockOSThread() // the clipboard belongs to the thread that opened it
+	defer goruntime.UnlockOSThread()
+	if ok, _, _ := openClip.Call(0); ok == 0 {
+		return nil
+	}
+	defer closeClip.Call()
+	h, _, _ := fromClip.Call(15) // CF_HDROP
+	if h == 0 {
+		return nil
+	}
+	var l []string
+	n, _, _ := dropped.Call(h, 0xFFFFFFFF, 0, 0)
+	for i := uintptr(0); i < n; i++ {
+		size, _, _ := dropped.Call(h, i, 0, 0)
+		b := make([]uint16, size+1)
+		dropped.Call(h, i, uintptr(unsafe.Pointer(&b[0])), size+1)
+		l = append(l, syscall.UTF16ToString(b))
+	}
+	return l
+}
+
+func clipPicture() []byte { return nil } // the window reads those itself
+
+// deviceKind tells a laptop from a desktop by its battery.
+func deviceKind() string {
+	var s [12]byte // SYSTEM_POWER_STATUS; the second byte describes the battery
+	if ok, _, _ := power.Call(uintptr(unsafe.Pointer(&s[0]))); ok != 0 && s[1] != 255 && s[1]&128 == 0 {
+		return "laptop"
+	}
+	return "desktop"
+}
+
+func systemLang() string {
+	if l, _, _ := language.Call(); l&0x3FF == 1 {
+		return "ar"
+	}
+	return "en"
+}
 
 func self() (string, error) {
 	p, err := os.Executable()

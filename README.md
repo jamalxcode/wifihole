@@ -20,18 +20,18 @@ The apps aren't signed with Apple or Microsoft, so the first launch shows a warn
 - **Mac:** unzip it, move Wifihole to Applications and open it. If macOS blocks it, go to System Settings > Privacy & Security and choose Open Anyway. Then allow it to find devices on the local network.
 - **Windows:** choose More info > Run anyway, then allow it through the firewall on private networks.
 
-![Pairing, the main screen and a transfer](docs/screens.png)
+![The main screen, choosing where to send, dropping files, dark mode, My devices, and Arabic](docs/screens.png)
 
 ## Use it
 
 1. Open Wifihole on two devices on the same Wi-Fi and choose **Pair a device** on both.
 2. Check that both show the same number. That was the only setup.
-3. Click a device and choose files or a folder. They arrive in Downloads > Wifihole on the other side.
+3. Click a device and choose files, or its small folder button for a whole folder. They arrive in Downloads > Wifihole on the other side.
 
 Other ways to send:
 
-- **Mac and Windows:** drop files on a device, or right-click a file and choose **Send with Wifihole**.
-- **Android:** share to Wifihole from any app.
+- **Mac and Windows:** drop files on a device, paste what you copied (files, a screenshot, text), or right-click a file and choose **Send with Wifihole**.
+- **Android:** share to Wifihole from any app, or press Paste.
 
 A third device only needs pairing with one of the others, and the rest learn about it.
 
@@ -40,6 +40,8 @@ A third device only needs pairing with one of the others, and the rest learn abo
 - **Continues after a break.** If the Wi-Fi drops or a device restarts, the transfer carries on from where it stopped.
 - **Checks storage first**, and says how much to free up.
 - **Says what really went wrong**, with a Retry button.
+- **Shows how long is left**, with small pictures of the files. Cancel can be undone for five seconds.
+- **Speaks English and Arabic.**
 - **Opens at login** on Mac and Windows, if you want it to.
 - **Locks out a lost device.** Remove it on any other device.
 
@@ -50,6 +52,7 @@ A third device only needs pairing with one of the others, and the rest learn abo
 - What a device announces on the network is encrypted and looks different every time. Only your own devices can read it.
 - Anything outside your own network is refused, including over a VPN or mobile data.
 - While pairing, a device says only what kind it is, such as "Mac". Its name follows once the connection is encrypted.
+- The small pictures exist only in memory. What you paste on a computer waits in a temporary file, which goes when you quit.
 - Android notifications name neither the file nor the device.
 - The Android app asks for no permissions unless you turn on receiving in the background.
 

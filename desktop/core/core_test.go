@@ -303,7 +303,7 @@ func TestStrangerSeesNothing(t *testing.T) {
 		t.Error("announcements repeat, so the device can be followed")
 	}
 	// An hour-old recording must not draw an answer.
-	old, _ := json.Marshal(beacon{"hello", b.fp, "B", "mac", 48922, time.Now().Add(-time.Hour).UnixMilli(), "x"})
+	old, _ := json.Marshal(beacon{"hello", b.fp, "B", "mac", 48922, time.Now().Add(-time.Hour).UnixMilli(), "x", ""})
 	spy.WriteToUDP(seal(a.circleCopy().Key, old), &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 48921})
 	a.Engine.mu.Lock()
 	a.testTargets = nil
@@ -502,7 +502,7 @@ func TestCircleMerge(t *testing.T) {
 	m := func(l ...string) map[string]Member {
 		r := map[string]Member{}
 		for _, x := range l {
-			r[k(x)] = Member{x, "mac"}
+			r[k(x)] = Member{x, "mac", ""}
 		}
 		return r
 	}

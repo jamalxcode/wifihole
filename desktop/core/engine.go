@@ -41,6 +41,7 @@ type Device struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	OS     string `json:"os"`
+	Kind   string `json:"kind"`
 	Online bool   `json:"online"`
 }
 
@@ -87,6 +88,7 @@ type beacon struct {
 	Port  int    `json:"port"`
 	Time  int64  `json:"time"`
 	State string `json:"state"`
+	Kind  string `json:"kind,omitempty"`
 }
 
 type Engine struct {
@@ -117,6 +119,7 @@ type Engine struct {
 	gen     int // goes up with every Start
 	phone   Phone
 	unnamed bool
+	kind    string // what this device is, for its picture on the others
 	udp     *net.UDPConn
 	tcp     net.Listener
 	port    int
@@ -152,7 +155,7 @@ func New(dir string, ev Events) (*Engine, error) {
 		e.set.Name = shortName(h)
 	}
 	if e.circle != nil && !e.circle.has(e.fp) { // the identity file was lost and made again
-		e.circle.Members[e.fp] = Member{e.set.Name, osName()}
+		e.circle.Members[e.fp] = Member{e.set.Name, osName(), e.kind}
 		_ = e.saveCircle()
 	}
 	if e.set.Folder == "" {
@@ -335,6 +338,26 @@ func osLabel(s string) string {
 	return "other"
 }
 
+func kindLabel(s string) string {
+	switch s {
+	case "laptop", "desktop", "phone", "tablet":
+		return s
+	}
+	return ""
+}
+
+// SetKind says what this device is. Call it before Start.
+func (e *Engine) SetKind(k string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.kind = kindLabel(k)
+	if e.circle != nil && e.circle.has(e.fp) {
+		m := e.circle.Members[e.fp]
+		m.Kind = e.kind
+		e.circle.Members[e.fp] = m
+	}
+}
+
 func shortName(s string) string {
 	s = strings.ReplaceAll(cleanName(s), "_", " ")
 	if r := []rune(s); len(r) > 40 {
@@ -355,7 +378,7 @@ func (e *Engine) packet(kind string) []byte {
 		e.mu.Unlock()
 		return nil
 	}
-	b, _ := json.Marshal(beacon{kind, e.fp, e.set.Name, osName(), e.port, time.Now().UnixMilli(), e.circle.digest()})
+	b, _ := json.Marshal(beacon{kind, e.fp, e.set.Name, osName(), e.port, time.Now().UnixMilli(), e.circle.digest(), e.kind})
 	key := e.circle.Key
 	e.mu.Unlock()
 	return seal(key, b)
@@ -490,7 +513,7 @@ func (e *Engine) Devices() []Device {
 	}
 	for fp, m := range e.circle.Members {
 		if fp != e.fp {
-			out = append(out, Device{fp, m.Name, m.OS, e.peers[fp] != nil})
+			out = append(out, Device{fp, m.Name, m.OS, m.Kind, e.peers[fp] != nil})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -571,7 +594,7 @@ func (e *Engine) hear(b beacon, key string, from *net.UDPAddr) {
 		e.sendDevices()
 		return
 	}
-	n := Member{shortName(b.Name), osLabel(b.OS)}
+	n := Member{shortName(b.Name), osLabel(b.OS), kindLabel(b.Kind)}
 	if member && m != n {
 		c.Members[b.FP] = n
 		_ = e.saveCircle()
@@ -634,7 +657,7 @@ func (e *Engine) SetName(n string) error {
 	err := e.change(func(s *Settings) { s.Name = n })
 	e.mu.Lock()
 	if e.circle != nil {
-		e.circle.Members[e.fp] = Member{n, osName()}
+		e.circle.Members[e.fp] = Member{n, osName(), e.kind}
 		_ = e.saveCircle()
 	}
 	e.mu.Unlock()
@@ -652,5 +675,10 @@ func (e *Engine) DefaultName(n string) {
 }
 
 func (e *Engine) SetFolder(f string) error { return e.change(func(s *Settings) { s.Folder = f }) }
+
+// SetLook changes the language ("" follows the system), the sound, and whether the hint still shows.
+func (e *Engine) SetLook(lang string, quiet, learned bool) error {
+	return e.change(func(s *Settings) { s.Lang, s.Quiet, s.Learned = lang, quiet, learned })
+}
 
 func (e *Engine) SetMenu(on bool) error { return e.change(func(s *Settings) { s.NoMenu = !on }) }

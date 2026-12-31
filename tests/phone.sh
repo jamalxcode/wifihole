@@ -27,12 +27,12 @@ if [ $F = 1 ]; then cat dist/pair.log; dump | grep -oP 'text="\K[^"]+' ; exit 1;
 tap "Done"
 W run > dist/d.log 2>&1 & X=$!
 sleep 6; shot 5home
-adb shell "am start -n $P/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'hello from the phone'"; sleep 2; tap "Send to Desktop"; for i in $(seq 20); do [ -f "$D/in/Shared text.txt" ] && break; sleep 1; done
+adb shell "am start -n $P/.MainActivity -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'hello from the phone'"; sleep 2; tap "Send to .?Desktop.?"; for i in $(seq 20); do [ -f "$D/in/Shared text.txt" ] && break; sleep 1; done
 [ "$(cat "$D/in/Shared text.txt")" = "hello from the phone" ]; check $? "phone to computer"
 # a folder, through Android's own picker
 adb shell mkdir -p "/sdcard/Documents/Notes/deep"; echo one > /tmp/1.txt; head -c 5000000 /dev/urandom > /tmp/2.bin
 adb push /tmp/1.txt /sdcard/Documents/Notes/1.txt; adb push /tmp/2.bin /sdcard/Documents/Notes/deep/2.bin
-tap "Send to Desktop"; sleep 1; shot 6choose; tap "Choose a folder"; sleep 4; shot 7picker; tap "Notes" 8; sleep 2; tap "Use this folder"; sleep 2; tap "Allow"; for i in $(seq 20); do [ -f $D/in/Notes/deep/2.bin ] && break; sleep 1; done; sleep 1; shot 8foldersent
+shot 6home; tap "Send a folder to .?Desktop.?"; sleep 4; shot 7picker; tap "Notes" 8; sleep 2; tap "Use this folder"; sleep 2; tap "Allow"; for i in $(seq 20); do [ -f $D/in/Notes/deep/2.bin ] && break; sleep 1; done; sleep 1; shot 8foldersent
 cmp /tmp/1.txt $D/in/Notes/1.txt && cmp /tmp/2.bin $D/in/Notes/deep/2.bin; check $? "folder from the phone"
 kill $X; sleep 1
 # computer to phone, with the computer crashing half way

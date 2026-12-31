@@ -3,11 +3,13 @@ package company.sala.wifihole;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.OpenableColumns;
+import android.util.Size;
 import android.webkit.MimeTypeMap;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -33,6 +35,12 @@ final class Outgoing {
         this.name = name;
         this.size = size;
         this.time = time;
+    }
+
+    /** A small picture of it, or null. Slow, so call it off the main thread. */
+    Bitmap picture(int size) {
+        if (uri == null) return null;
+        try { return r.loadThumbnail(uri, new Size(size, size), null); } catch (IOException | RuntimeException e) { return null; }
     }
 
     /** A descriptor for Go, which closes it. */
