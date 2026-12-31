@@ -7,15 +7,26 @@ for d in "$ANDROID_HOME" "$HOME/Library/Android/sdk" /opt/homebrew/share/android
   [ -n "$d" ] && [ -d "$d" ] && export ANDROID_HOME="$d" && break
 done
 [ -d "$ANDROID_HOME" ] || fail "The Android tools aren't installed. Install Android Studio from https://developer.android.com/studio, open it once, and run this again."
+good_java() { [ -x "$1/bin/java" ] && "$1/bin/java" -version 2>&1 | grep -qE 'version "(17|21)'; }
+if ! good_java "$JAVA_HOME"; then
+  unset JAVA_HOME
+  for J in "/Applications/Android Studio.app/Contents/jbr/Contents/Home" /opt/homebrew/opt/openjdk@{17,21}/libexec/openjdk.jdk/Contents/Home /usr/local/opt/openjdk@{17,21}/libexec/openjdk.jdk/Contents/Home /Library/Java/JavaVirtualMachines/*/Contents/Home; do
+    good_java "$J" && export JAVA_HOME="$J" && break
+  done
+fi
 if [ -z "$JAVA_HOME" ]; then
-  J="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
-  [ ! -d "$J" ] || export JAVA_HOME="$J"
+  command -v brew >/dev/null || fail "Java 17 is missing. Get it from https://adoptium.net and run this again."
+  say "Getting Java 17, only the first time"; brew install openjdk@17
+  export JAVA_HOME="$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home"
 fi
 NDK="$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1)"
-if [ -z "$NDK" ]; then
+if [ -z "$NDK" ] || [ ! -d "$ANDROID_HOME/platforms/android-34" ]; then
   M="$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1)"
-  [ -n "$M" ] || fail "The Android NDK is missing. In Android Studio open Settings > Android SDK > SDK Tools, tick NDK (Side by side) and Android SDK Command-line Tools, and run this again."
-  say "Getting the Android NDK, only the first time (about 1 GB)"; "$M" "ndk;28.2.13676358"
+  [ -n "$M" ] || fail "Android's command line tools are missing. In Android Studio open Settings > Android SDK > SDK Tools, tick Android SDK Command-line Tools, and run this again."
+  say "Google asks you to accept its licences first. Read them and type y."
+  "$M" --sdk_root="$ANDROID_HOME" --licenses
+  say "Getting Android's build tools, only the first time (about 1 GB)"
+  "$M" --sdk_root="$ANDROID_HOME" "platforms;android-34" "build-tools;34.0.0" "ndk;28.2.13676358"
   NDK="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)"
 fi
 export ANDROID_NDK_HOME="$NDK"
