@@ -3,10 +3,23 @@
 set -e
 . "$(dirname "$0")/common.sh"
 need_go
-for d in "$ANDROID_HOME" "$HOME/Library/Android/sdk" /opt/homebrew/share/android-commandlinetools "$HOME/.homebrew/share/android-commandlinetools" /usr/local/share/android-commandlinetools; do
-  [ -n "$d" ] && [ -d "$d" ] && export ANDROID_HOME="$d" && break
+PLACES=("$ANDROID_HOME" "$HOME/Library/Android/sdk" /opt/homebrew/share/android-commandlinetools "$HOME/.homebrew/share/android-commandlinetools" /usr/local/share/android-commandlinetools)
+# Use the place that already has an NDK, or else one that has anything at all.
+SDK=; M=
+for d in "${PLACES[@]}"; do [ -n "$d" ] && [ -d "$d/ndk" ] && SDK="$d" && break; done
+for d in "${PLACES[@]}"; do [ -z "$SDK" ] && [ -n "$d" ] && [ -d "$d" ] && SDK="$d"; done
+for d in "${PLACES[@]}"; do
+  for x in "$d"/cmdline-tools/*/bin/sdkmanager; do [ -z "$M" ] && [ -n "$d" ] && [ -x "$x" ] && M="$x"; done
 done
-[ -d "$ANDROID_HOME" ] || fail "The Android tools aren't installed. Install Android Studio from https://developer.android.com/studio, open it once, and run this again."
+[ -n "$M" ] || M="$(command -v sdkmanager || true)"
+if [ -z "$M" ] && { [ -z "$SDK" ] || [ ! -d "$SDK/ndk" ]; }; then
+  command -v brew >/dev/null || fail "The Android tools aren't installed. Install Android Studio from https://developer.android.com/studio, open it once, and run this again."
+  say "Getting Android's command line tools, only the first time"; brew install --cask android-commandlinetools
+  M="$(command -v sdkmanager)"
+fi
+export ANDROID_HOME="${SDK:-$HOME/Library/Android/sdk}"; mkdir -p "$ANDROID_HOME"
+unset ANDROID_SDK_ROOT
+echo "Android tools: $ANDROID_HOME"
 good_java() { [ -x "$1/bin/java" ] && "$1/bin/java" -version 2>&1 | grep -qE 'version "(17|21)'; }
 if ! good_java "$JAVA_HOME"; then
   unset JAVA_HOME
@@ -19,10 +32,9 @@ if [ -z "$JAVA_HOME" ]; then
   say "Getting Java 17, only the first time"; brew install openjdk@17
   export JAVA_HOME="$(brew --prefix openjdk@17)/libexec/openjdk.jdk/Contents/Home"
 fi
-NDK="$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1)"
+NDK="$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
 if [ -z "$NDK" ] || [ ! -d "$ANDROID_HOME/platforms/android-34" ]; then
-  M="$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -1)"
-  [ -n "$M" ] || fail "Android's command line tools are missing. In Android Studio open Settings > Android SDK > SDK Tools, tick Android SDK Command-line Tools, and run this again."
+  [ -n "$M" ] || fail "Android's build tools are incomplete. In Android Studio open Settings > Android SDK > SDK Tools, tick NDK (Side by side), and run this again."
   say "Google asks you to accept its licences first. Read them and type y."
   "$M" --sdk_root="$ANDROID_HOME" --licenses
   say "Getting Android's build tools, only the first time (about 1 GB)"
