@@ -20,7 +20,7 @@
   <div id="first" hidden>
     <img src="icon.png" width="148" height="148" alt="">
     <h2 data-t>Pair your first device</h2>
-    <p data-t>Open Wifihole on your phone or other computer, on this same Wi-Fi. You only do this once.</p>
+    <p id="firstText" data-t>Open Wifihole on your phone or other computer, on this same Wi-Fi. You only do this once.</p>
     <button class="main" id="firstPair" data-t>Pair a device</button>
   </div>
   <div id="hint" role="status"></div>
@@ -49,6 +49,7 @@
   <label class="field" for="prefLang"><span data-t>Language</span><select id="prefLang"><option value="" data-t>Same as this computer</option><option value="en">English</option><option value="ar">العربية</option></select></label>
   <label class="check"><input type="checkbox" id="prefSound"> <span data-t>Play a soft sound when files arrive</span></label>
   <label class="check"><input type="checkbox" id="prefLogin"> <span><span data-t>Open when I log in</span><small data-t>It starts minimised, ready to receive.</small></span></label>
+  <label class="check"><input type="checkbox" id="prefLock"> <span><span id="lockName"></span><small data-t>Asks when you open the app, and again after 5 minutes away. Files still arrive while it's locked.</small></span></label>
   <label class="check" id="menuBox"><input type="checkbox" id="prefMenu"> <span data-t>Show “Send with Wifihole” when I right-click a file</span></label>
   <p id="menuMac" data-t hidden>In Finder, right-click a file and choose Send with Wifihole. It may be under Services.</p>
   <p id="prefError" class="bad" hidden></p>
@@ -79,6 +80,12 @@
   <p id="sureText"></p>
   <div class="row"><button class="close" data-t>Keep</button><button class="danger" id="sureYes"></button></div>
 </dialog>
+<div id="lock" role="dialog" aria-labelledby="lockTitle" hidden>
+  <img src="icon.png" width="112" height="112" alt="">
+  <h2 id="lockTitle" data-t>Wifihole is locked</h2>
+  <button class="main" id="lockOpen" data-t>Unlock</button>
+  <p id="lockError" class="bad" role="status" hidden></p>
+</div>
 <script src="app.js"></script>
 </body>
 </html>

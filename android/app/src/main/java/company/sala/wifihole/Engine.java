@@ -22,10 +22,10 @@ import org.json.JSONObject;
 final class Engine implements Events, Phone {
     static final class Device {
         final String id, name, os, kind;
-        final boolean online, ask;
+        final boolean online, ask, out;
         /** Who brought it in, if that is known. */
         final String by;
-        Device(JSONObject o) { id = o.optString("id"); name = o.optString("name"); os = o.optString("os"); kind = o.optString("kind"); online = o.optBoolean("online"); ask = o.optBoolean("ask"); by = o.optString("by"); }
+        Device(JSONObject o) { id = o.optString("id"); name = o.optString("name"); os = o.optString("os"); kind = o.optString("kind"); online = o.optBoolean("online"); ask = o.optBoolean("ask"); by = o.optString("by"); out = o.optBoolean("out"); }
     }
 
     static final class Transfer {
@@ -94,6 +94,7 @@ final class Engine implements Events, Phone {
     void pairStop() { go.pairStop(); }
     void pairPick(String id) { go.pairPick(id); }
     void pairConfirm(boolean yes) { go.pairConfirm(yes); }
+    boolean renewed() { return go.renewed(); }
     void approve(String id) { try { go.approve(id); } catch (Exception e) { to.notice(say(e)); } }
     void remove(String id) { try { go.remove(id); } catch (Exception e) { to.notice(say(e)); } }
     void leave() { try { go.forgetAll(); } catch (Exception e) { to.notice(say(e)); } }

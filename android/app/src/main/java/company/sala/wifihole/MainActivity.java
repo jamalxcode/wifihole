@@ -202,7 +202,7 @@ public final class MainActivity extends Activity implements App.Screen {
         t1.setGravity(Gravity.CENTER);
         t1.setPadding(0, px(18), 0, px(6));
         first.addView(t1);
-        TextView t2 = text(Words.t("Open Wifihole on your computer or other phone, on this same Wi-Fi. You only do this once."), 16, R.color.soft, false);
+        TextView t2 = text(Words.t(app.engine != null && app.engine.renewed() ? "Every pair of devices now has a key of its own, so your devices need pairing once more. Update Wifihole on all of them first." : "Open Wifihole on your computer or other phone, on this same Wi-Fi. You only do this once."), 16, R.color.soft, false);
         t2.setGravity(Gravity.CENTER);
         t2.setPadding(0, 0, 0, px(20));
         first.addView(t2);
@@ -392,15 +392,17 @@ public final class MainActivity extends Activity implements App.Screen {
         if (found == null) return;
         Engine.Device d = found;
         LinearLayout l = sheet();
-        l.addView(text(Words.t("Is “{0}” yours?", Words.iso(d.name)), 20, R.color.ink, true));
-        TextView a = text(d.by.isEmpty() ? Words.t("One of your devices added it. Approve it only if it's yours.")
+        String by = d.by.isEmpty() ? Words.t("One of your devices") : Words.iso(d.by);
+        l.addView(text(Words.t(d.out ? "Remove “{0}” here too?" : "Is “{0}” yours?", Words.iso(d.name)), 20, R.color.ink, true));
+        TextView a = text(d.out ? Words.t("{0} removed it. It's paused until you decide. If you didn't do that yourself, keep it, and remove {0} instead.", by)
+                : d.by.isEmpty() ? Words.t("One of your devices added it. Approve it only if it's yours.")
                 : Words.t("{0} added it. Approve it only if it's yours. If you don't know it, remove it, and {0} too.", Words.iso(d.by)), 16, R.color.soft, false);
         a.setPadding(0, px(6), 0, px(16));
         l.addView(a);
         AlertDialog x = dialog(l);
         asking = x;
         later.add(d.id); // closing it means later
-        buttons(l, Words.t("Remove"), v -> { x.dismiss(); app.engine.remove(d.id); }, Words.t("Approve"), v -> { x.dismiss(); app.engine.approve(d.id); });
+        buttons(l, Words.t("Remove"), v -> { x.dismiss(); app.engine.remove(d.id); }, Words.t(d.out ? "Keep" : "Approve"), v -> { x.dismiss(); app.engine.approve(d.id); });
         x.setOnDismissListener(v -> { open.remove(x); asking = null; askNext(); });
         x.show();
     }
@@ -966,12 +968,12 @@ public final class MainActivity extends Activity implements App.Screen {
             LinearLayout.LayoutParams z = lp(px(28), px(28), 0);
             z.setMarginEnd(px(12));
             r.addView(i, z);
-            TextView n = text(Words.iso(k.name) + "\n" + (k.ask ? k.by.isEmpty() ? Words.t("Not approved") : Words.t("Not approved. Added by {0}", Words.iso(k.by)) : Words.t(k.online ? "Ready" : "Away")), 16, R.color.ink, false);
+            TextView n = text(Words.iso(k.name) + "\n" + (k.out ? Words.t("Paused. Removed by {0}", k.by.isEmpty() ? Words.t("One of your devices") : Words.iso(k.by)) : k.ask ? k.by.isEmpty() ? Words.t("Not approved") : Words.t("Not approved. Added by {0}", Words.iso(k.by)) : Words.t(k.online ? "Ready" : "Away")), 16, R.color.ink, false);
             LinearLayout.LayoutParams w = lp(0, WRAP, 1);
             w.setMarginEnd(px(8));
             r.addView(n, w);
             if (k.ask) {
-                Button y = button(Words.t("Approve"), true);
+                Button y = button(Words.t(k.out ? "Keep" : "Approve"), true);
                 y.setOnClickListener(v -> { app.engine.approve(k.id); self[0].dismiss(); });
                 LinearLayout.LayoutParams yp = lp(WRAP, WRAP, 0);
                 yp.setMarginEnd(px(6));

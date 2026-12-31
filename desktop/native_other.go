@@ -18,3 +18,4 @@ func systemLang() string     { return "en" }
 func system() string         { return "" }
 func install(string) error   { return errPlace }
 func onlyHere(string)        {}
+func prove(string) proof     { return proofImpossible }

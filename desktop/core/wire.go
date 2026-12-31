@@ -1,8 +1,8 @@
 package core
 
 import (
-	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/hex"
@@ -26,8 +26,7 @@ type message struct {
 	Kind   string     `json:"kind,omitempty"` // send, sync
 	Name   string     `json:"name,omitempty"`
 	OS     string     `json:"os,omitempty"`
-	Proof  string     `json:"proof,omitempty"`
-	State  *Circle    `json:"state,omitempty"`
+	News   *News      `json:"news,omitempty"`
 	Files  []fileInfo `json:"files,omitempty"`
 	Again  bool       `json:"again,omitempty"` // reconnecting by itself
 	Send   string     `json:"send,omitempty"`  // the sender's own id for this transfer
@@ -40,7 +39,6 @@ type message struct {
 	Need   int64      `json:"need,omitempty"`
 	// pairing
 	ID     string `json:"id,omitempty"`
-	Member bool   `json:"member,omitempty"`
 	Commit string `json:"commit,omitempty"`
 	Nonce  string `json:"nonce,omitempty"`
 	OK     bool   `json:"ok,omitempty"`
@@ -107,11 +105,6 @@ type refusal struct {
 
 func (r refusal) Error() string { return r.reason }
 
-const (
-	gateMember = 1
-	gatePair   = 2
-)
-
 func (e *Engine) dial(addr string, port int) (net.Conn, error) {
 	d := net.Dialer{Timeout: 6 * time.Second}
 	tries := 1
@@ -146,17 +139,12 @@ func (e *Engine) wrap(c net.Conn) net.Conn {
 
 // knock answers the question every listener asks before it shows anything about itself.
 // Without the key there is no reply at all, so scanning the network reveals nobody.
-func knock(c net.Conn, kind byte, key string) error {
+func knock(c net.Conn, key, me string) error {
 	var q [16]byte
 	if _, err := io.ReadFull(c, q[:]); err != nil {
 		return err
 	}
-	a := make([]byte, 33)
-	a[0] = kind
-	if kind == gateMember {
-		copy(a[1:], derive(key, "gate", hex.EncodeToString(q[:])))
-	}
-	_, err := c.Write(a)
+	_, err := c.Write(derive(key, "gate", me, hex.EncodeToString(q[:])))
 	return err
 }
 
@@ -166,20 +154,21 @@ func (e *Engine) connect(p Peer, kind string) (*tls.Conn, error) {
 		return nil, lost{p.Name + " isn't on this Wi-Fi"}
 	}
 	e.mu.Lock()
-	sure := e.circle.sure(p.ID)
+	key, sure, news := e.pairKey(p.ID), e.book.sure(p.ID), e.book.news()
 	e.mu.Unlock()
-	if !sure { // it learns nothing from this device before it is approved
+	if !sure || key == "" { // it learns nothing from this device before it is approved
 		return nil, refusal{"unapproved here", 0}
 	}
 	raw, err := e.dial(p.Addr, p.Port)
 	if err != nil {
+		go e.doubt(p.ID)
 		return nil, lost{"couldn't reach " + p.Name + ". Check that Wifihole is open there and that a firewall isn't blocking it"}
 	}
 	_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
 	cert, me, name := e.me()
 	c := tls.Client(raw, tlsConfig(cert))
 	broken := lost{"couldn't make a secure connection to " + p.Name}
-	if err := knock(raw, gateMember, p.key); err != nil {
+	if err := knock(raw, key, me); err != nil {
 		raw.Close()
 		return nil, broken
 	}
@@ -192,9 +181,7 @@ func (e *Engine) connect(p Peer, kind string) (*tls.Conn, error) {
 		raw.Close()
 		return nil, errors.New("a different device answered, so nothing was sent")
 	}
-	err = writeMsg(c, message{V: proto, Kind: kind, Name: name, OS: osName(), State: e.circleCopy(),
-		Proof: hex.EncodeToString(derive(p.key, "member", "c", me, fp))})
-	if err != nil {
+	if err = writeMsg(c, message{V: proto, Kind: kind, Name: name, OS: osName(), News: news}); err != nil {
 		c.Close()
 		return nil, broken
 	}
@@ -207,11 +194,7 @@ func (e *Engine) connect(p Peer, kind string) (*tls.Conn, error) {
 		c.Close()
 		return nil, refusal{m.Reason, 0}
 	}
-	if no := e.admit(fp, p.key, m, "s", me, fp); no != "" {
-		c.Close()
-		return nil, refusal{no, 0}
-	}
-	e.absorb(m.State, fp)
+	e.absorb(m.News, fp)
 	return c, nil
 }
 
@@ -240,7 +223,7 @@ func (e *Engine) listenTCP(l net.Listener) {
 		from := ip.String()
 		e.mu.Lock()
 		// The limit for each address keeps one device from holding every place in the queue.
-		busy := e.pending >= 16 || e.byAddr[from] >= 6 || e.circle == nil && e.pair == nil
+		busy := e.pending >= 16 || e.byAddr[from] >= 6 || len(e.book.Friends) == 0
 		if !busy {
 			e.pending++
 			e.byAddr[from]++
@@ -271,62 +254,47 @@ func (e *Engine) greet(raw net.Conn, from string) {
 	defer raw.Close()
 	_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
 	q := random(16)
-	a := make([]byte, 33)
+	a := make([]byte, sha256.Size)
 	if _, err := raw.Write(q); err != nil {
 		return
 	}
 	if _, err := io.ReadFull(raw, a); err != nil {
 		return
 	}
-	if a[0] == gatePair {
-		e.mu.Lock()
-		p := e.pair
-		e.mu.Unlock()
-		if p != nil {
-			release()
-			e.pairServe(p, raw)
-		}
+	id := e.whoKnocks(q, a)
+	if id == "" {
 		return
 	}
-	key := ""
-	for _, k := range e.circleCopy().keys() {
-		if hmac.Equal(derive(k, "gate", hex.EncodeToString(q)), a[1:]) {
-			key = k
-			break
-		}
-	}
-	if a[0] != gateMember || key == "" {
-		return
-	}
-	cert, me, name := e.me()
+	cert, _, name := e.me()
 	c := tls.Server(raw, tlsConfig(cert))
 	defer c.Close()
 	if err := c.Handshake(); err != nil {
 		return
 	}
-	fp, err := peerFingerprint(c)
-	if err != nil {
+	if fp, err := peerFingerprint(c); err != nil || fp != id {
 		return
 	}
 	m, err := readMsg(c, maxFrame)
 	if err != nil {
 		return
 	}
-	if m.V != proto {
-		_ = writeMsg(c, message{Reason: "version"})
+	e.mu.Lock()
+	sure, news := e.book.sure(id), e.book.news()
+	e.mu.Unlock()
+	switch {
+	case m.V != proto:
+		say(c, "version", 0)
+		return
+	case !sure:
+		say(c, "unapproved", 0)
 		return
 	}
-	if no := e.admit(fp, key, m, "c", fp, me); no != "" {
-		_ = writeMsg(c, message{Reason: no})
+	if writeMsg(c, message{V: proto, Name: name, OS: osName(), News: news}) != nil {
 		return
 	}
-	mine := e.circleCopy()
-	if writeMsg(c, message{V: proto, Name: name, OS: osName(), State: mine, Proof: hex.EncodeToString(derive(key, "member", "s", fp, me))}) != nil {
-		return
-	}
-	e.absorb(m.State, fp)
+	e.absorb(m.News, id)
 	if m.Kind == "send" {
 		release()
-		e.receive(c, fp, shortName(m.Name))
+		e.receive(c, id, shortName(m.Name))
 	}
 }

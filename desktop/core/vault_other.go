@@ -1,5 +1,5 @@
-//go:build !windows
+//go:build !windows && !darwin
 
 package core
 
-func systemVault() Vault { return nil }
+func systemVault(string) Vault { return nil }

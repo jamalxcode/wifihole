@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"errors"
 	"os/user"
 	"strings"
@@ -23,11 +24,12 @@ type blob struct {
 	data *byte
 }
 
-// dpapi encrypts with a key that Windows derives from this user's login. A copy of the file
-// is worthless on another computer or in another account.
+// dpapi encrypts twice: with a key inside the computer's TPM chip, if there is one, and with a
+// key that Windows derives from this user's login. A copy of the file is worthless on another
+// computer or in another account.
 type dpapi struct{}
 
-func systemVault() Vault { return dpapi{} }
+func systemVault(string) Vault { return dpapi{} }
 
 func run(p *syscall.LazyProc, b []byte) ([]byte, error) {
 	if len(b) == 0 {
@@ -42,8 +44,26 @@ func run(p *syscall.LazyProc, b []byte) ([]byte, error) {
 	return append([]byte{}, unsafe.Slice(out.data, out.size)...), nil
 }
 
-func (dpapi) Seal(b []byte) ([]byte, error) { return run(protect, b) }
-func (dpapi) Open(b []byte) ([]byte, error) { return run(unprotect, b) }
+func (dpapi) Seal(b []byte) ([]byte, error) {
+	in := append([]byte{1}, b...)
+	if x, err := tpmSeal(b); err == nil {
+		if back, err := tpmOpen(x); err == nil && bytes.Equal(back, b) {
+			in = append([]byte{2}, x...)
+		}
+	}
+	return run(protect, in)
+}
+
+func (dpapi) Open(b []byte) ([]byte, error) {
+	x, err := run(unprotect, b)
+	if err != nil || len(x) < 1 {
+		return nil, errors.New("locked")
+	}
+	if x[0] == 2 {
+		return tpmOpen(x[1:])
+	}
+	return x[1:], nil
+}
 
 // onlyMe closes a folder, and all that is made in it, to other accounts on this computer.
 func onlyMe(dir string) {

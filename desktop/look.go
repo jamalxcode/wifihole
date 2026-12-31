@@ -187,6 +187,9 @@ func orientation(b []byte) int {
 
 // Thumb is the small picture beside a transfer. It takes the transfer's id, not a path.
 func (a *App) Thumb(id string) string {
+	if a.shut() {
+		return ""
+	}
 	a.mu.Lock()
 	t := a.last[id]
 	a.mu.Unlock()
@@ -206,6 +209,9 @@ type Look struct {
 
 func (a *App) Inspect(paths []string) Look {
 	l := Look{Thumbs: []string{}}
+	if a.shut() {
+		return l
+	}
 	until := time.Now().Add(2 * time.Second)
 	for _, p := range paths {
 		_ = filepath.WalkDir(p, func(q string, d fs.DirEntry, err error) error {
@@ -252,6 +258,9 @@ func (a *App) pasted(name, ext string, b []byte) ([]string, error) {
 
 // Paste returns what was copied: files as they are, or a picture or text as a new file.
 func (a *App) Paste() ([]string, error) {
+	if a.shut() {
+		return nil, errLocked
+	}
 	if l := clipFiles(); len(l) > 0 {
 		return l, nil
 	}
@@ -276,6 +285,9 @@ func (a *App) PastePicture(data string) ([]string, error) {
 
 // Open opens one received file in its usual app. It takes a transfer's id, not a path.
 func (a *App) Open(id string) error {
+	if a.shut() {
+		return errLocked
+	}
 	a.mu.Lock()
 	t := a.last[id]
 	a.mu.Unlock()

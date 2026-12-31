@@ -8,7 +8,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -17,9 +16,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 )
+
+const identityFile = "me.pem"
 
 // Settings live in a plain file next to the identity.
 type Settings struct {
@@ -30,6 +30,7 @@ type Settings struct {
 	Lang    string `json:"lang,omitempty"`    // en or ar; empty follows the system
 	Quiet   bool   `json:"quiet,omitempty"`   // no sound when files arrive
 	Learned bool   `json:"learned,omitempty"` // the hint isn't needed any more
+	Lock    bool   `json:"lock,omitempty"`    // ask who it is before the app opens
 }
 
 func Fingerprint(der []byte) string {
@@ -40,14 +41,11 @@ func Fingerprint(der []byte) string {
 // loadIdentity returns this device's self-made certificate, creating it on first run.
 // It carries no personal information: the subject is always just "wifihole".
 func loadIdentity(dir string, v Vault) (tls.Certificate, error) {
-	path := filepath.Join(dir, "identity.pem")
+	path := filepath.Join(dir, identityFile)
 	if b, err := readSecret(path, v); err == nil {
 		if c, err := tls.X509KeyPair(b, b); err == nil {
 			return c, nil
 		}
-	}
-	if c, ok := oldPhoneIdentity(dir, path, v); ok {
-		return c, nil
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -79,26 +77,18 @@ func loadIdentity(dir string, v Vault) (tls.Certificate, error) {
 	return tls.X509KeyPair(out, out)
 }
 
-// oldPhoneIdentity converts the file that version 2.0 for Android used.
-func oldPhoneIdentity(dir, path string, v Vault) (tls.Certificate, bool) {
-	old := filepath.Join(dir, "identity.txt")
-	b, err := os.ReadFile(old)
-	if err != nil {
-		return tls.Certificate{}, false
+// dropOld throws away what versions up to 2.5 kept: a key that all devices shared, and a
+// private key that was once stored in the open. It says whether that version was in use.
+func dropOld(dir string) (used bool) {
+	for _, f := range []string{"devices.json", "devices.json.locked", "identity.pem", "identity.pem.locked", "identity.txt"} {
+		p := filepath.Join(dir, f)
+		if st, err := os.Stat(p); err == nil {
+			used = used || f == "devices.json"
+			_ = os.WriteFile(p, make([]byte, st.Size()), 0o600)
+			_ = os.Remove(p)
+		}
 	}
-	l := strings.Fields(string(b))
-	if len(l) != 2 {
-		return tls.Certificate{}, false
-	}
-	c, e1 := base64.StdEncoding.DecodeString(l[0])
-	k, e2 := base64.StdEncoding.DecodeString(l[1])
-	out := append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k})...)
-	pair, err := tls.X509KeyPair(out, out)
-	if e1 != nil || e2 != nil || err != nil || writeSecret(path, out, v) != nil {
-		return tls.Certificate{}, false
-	}
-	_ = os.Remove(old)
-	return pair, true
+	return used
 }
 
 func loadSettings(dir string) Settings {

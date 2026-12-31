@@ -108,6 +108,8 @@ small{display:block;color:var(--soft);font-size:13px}
 .line span{flex:1}
 .line::after{content:"";width:8px;height:8px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(45deg)}
 [dir=rtl] .line::after{transform:rotate(-135deg)}
+#lock{position:fixed;inset:0;z-index:9;background:var(--paper);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;padding:24px}
+#lock button{padding:8px 26px;margin-top:6px}#lock p{color:var(--bad);margin:4px 0 0;max-width:34ch}
 .later{display:block;margin:6px auto -4px}
 #renew{display:flex;align-items:center;gap:10px;margin:8px 0;padding-top:9px;border-top:1px solid var(--rule)}
 #renew span{flex:1;min-width:0;color:var(--soft);font-size:13.5px;overflow-wrap:anywhere;white-space:pre-line}

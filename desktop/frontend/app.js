@@ -365,6 +365,35 @@ $("clear").onclick = () => {
   showClear();
 };
 
+/* the lock: Go refuses everything behind it, this only covers the window */
+let leftAt = 0;
+function showLock() {
+  if ($("lock").hidden === !state.locked) return;
+  $("lock").hidden = !state.locked;
+  for (const x of document.querySelectorAll("body > :not(#lock):not(script)")) x.inert = !!state.locked;
+  if (!state.locked) return;
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  for (const id of [...jobs.keys()]) if (!stopping.has(id)) jobs.delete(id);
+  $("log").replaceChildren(); setStaged([]); showClear();
+  $("lockError").hidden = true; $("lockOpen").focus();
+  if (document.hasFocus()) unlock();
+}
+let unlocking = false;
+async function unlock() {
+  if (unlocking || !state.locked) return;
+  unlocking = true; $("lockError").hidden = true;
+  try { if (await api.Unlock()) await fillAll(); } catch (e) { $("lockError").textContent = E(e); $("lockError").hidden = false; }
+  setTimeout(() => { unlocking = false; }, 800); // the system's question takes the focus and gives it back
+}
+$("lockOpen").onclick = unlock;
+addEventListener("blur", () => { leftAt = Date.now(); });
+const lockIfAway = async () => { if (state.lock && !state.locked && leftAt && !document.hasFocus() && Date.now() - leftAt > 300000 && await api.Lock()) reload(); };
+setInterval(lockIfAway, 15000);
+addEventListener("focus", async () => {
+  if (state.lock && !state.locked && leftAt && Date.now() - leftAt > 300000 && await api.Lock()) await reload();
+  leftAt = 0; if (state.locked) unlock();
+});
+
 /* a device that another one brought in waits for a yes on this one */
 const later = new Set();
 let asked = null;
@@ -373,11 +402,11 @@ function setDevices(l) {
   if ($("ask").open && !everyone.some(d => d.ask && d.id === asked)) $("ask").close();
   askNext();
 }
-const whoBrought = d => d.by ? T("{0} added it. Approve it only if it's yours. If you don't know it, remove it, and {0} too.", iso(d.by)) : T("One of your devices added it. Approve it only if it's yours.");
+const whoBrought = d => d.out ? T("{0} removed it. It's paused until you decide. If you didn't do that yourself, keep it, and remove {0} instead.", d.by ? iso(d.by) : T("One of your devices")) : d.by ? T("{0} added it. Approve it only if it's yours. If you don't know it, remove it, and {0} too.", iso(d.by)) : T("One of your devices added it. Approve it only if it's yours.");
 function askNext() {
   const d = everyone.find(d => d.ask && !later.has(d.id));
-  if (!d || busyWithDialog()) return;
-  asked = d.id; $("askTitle").textContent = T("Is “{0}” yours?", iso(d.name)); $("askText").textContent = whoBrought(d); $("ask").showModal();
+  if (!d || busyWithDialog() || state.locked) return;
+  asked = d.id; $("askTitle").textContent = d.out ? T("Remove “{0}” here too?", iso(d.name)) : T("Is “{0}” yours?", iso(d.name)); $("askYes").textContent = d.out ? T("Keep") : T("Approve"); $("askText").textContent = whoBrought(d); $("ask").showModal();
 }
 $("ask").addEventListener("close", () => { if (asked) later.add(asked); asked = null; setTimeout(askNext, 0); });
 $("askYes").onclick = async () => { const id = asked; $("ask").close(); try { await api.Approve(id); } catch (e) { trouble(e); } };
@@ -425,24 +454,26 @@ async function tryPref(f, where = "prefError") {
 }
 function fillPrefs() {
   $("prefName").value = state.name; $("prefFolder").textContent = state.folder.replace(/^\/Users\/[^/]+(?=\/)/, "~"); $("prefFolder").title = state.folder; $("prefLogin").checked = state.login; $("prefMenu").checked = state.menu;
+  $("prefLock").checked = state.lock; $("lockName").textContent = state.platform === "darwin" ? T("Lock with Touch ID") : T("Lock with Windows Hello");
   $("prefLang").value = state.chosen; $("prefSound").checked = !state.quiet;
   $("menuBox").hidden = state.platform !== "windows"; $("menuMac").hidden = state.platform !== "darwin";
   showRenew();
   $("openMine").hidden = !everyone.length; $("mineCount").textContent = everyone.length;
   $("mine").replaceChildren(...everyone.map(p => {
-    const li = el("li"), s = el("span", "", p.name), b = el("button", "", T("Remove")); s.dir = "auto"; s.append(el("small", "", p.ask ? p.by ? T("Not approved. Added by {0}", iso(p.by)) : T("Not approved") : p.online ? T("Ready") : T("Away")));
+    const li = el("li"), s = el("span", "", p.name), b = el("button", "", T("Remove")); s.dir = "auto"; s.append(el("small", "", p.out ? T("Paused. Removed by {0}", p.by ? iso(p.by) : T("One of your devices")) : p.ask ? p.by ? T("Not approved. Added by {0}", iso(p.by)) : T("Not approved") : p.online ? T("Ready") : T("Away")));
     li.innerHTML = svg(looks(p)); b.setAttribute("aria-label", T("Remove {0}", iso(p.name)));
     b.onclick = () => sure(T("Remove {0}?", iso(p.name)), T("It can no longer send to or receive from any of your devices."), T("Remove"), () => api.Remove(p.id));
-    if (p.ask) { const y = el("button", "main", T("Approve")); y.onclick = () => tryPref(() => api.Approve(p.id), "devError"); li.append(s, y, b); } else li.append(s, b);
+    if (p.ask) { const y = el("button", "main", p.out ? T("Keep") : T("Approve")); y.onclick = () => tryPref(() => api.Approve(p.id), "devError"); li.append(s, y, b); } else li.append(s, b);
     return li;
   }));
 }
-async function reload() { const s = await api.State(), was = state.lang; state = s; setDevices(s.devices); if (was !== s.lang) speak(); showMe(); showPeers(); }
+async function reload() { const s = await api.State(), was = state.lang; state = s; showLock(); setDevices(s.devices); $("firstText").textContent = s.renewed ? T("Every pair of devices now has a key of its own, so your devices need pairing once more. Update Wifihole on all of them first.") : T("Open Wifihole on your phone or other computer, on this same Wi-Fi. You only do this once."); if (was !== s.lang) speak(); showMe(); showPeers(); }
 $("settings").onclick = async () => { $("prefError").hidden = true; await reload(); if (["newest", "idle"].includes(renew.at)) renew = { at: "idle" }; fillPrefs(); $("prefs").showModal(); };
 $("openMine").onclick = () => { $("devError").hidden = true; $("prefs").close(); $("devices").showModal(); };
 $("devBack").onclick = () => { $("devices").close(); $("prefs").showModal(); };
 $("forget").onclick = () => sure(T("Forget all devices?"), T("This computer leaves your other devices and must be paired again."), T("Forget all"), () => api.ForgetAll());
 $("prefName").onchange = e => tryPref(() => api.SetName(e.target.value));
+$("prefLock").onchange = e => { const on = e.target.checked; e.target.checked = !on; tryPref(() => api.SetLock(on)); };
 $("prefLogin").onchange = e => tryPref(() => api.SetLogin(e.target.checked));
 $("prefMenu").onchange = e => tryPref(() => api.SetMenu(e.target.checked));
 $("prefSound").onchange = e => tryPref(async () => { state.quiet = !e.target.checked; await look(); if (!state.quiet) api.Chime(); });
@@ -470,6 +501,12 @@ $("renewDo").onclick = async () => {
   try { const f = await api.CheckUpdate(); showRenew(f ? { at: "found", ...f } : { at: "newest" }); } catch (e) { showRenew({ at: "idle", error: e }); }
 };
 
+async function fillAll() {
+  await reload();
+  notice(state.notice || noticeBase);
+  if (state.staged && state.staged.length) setStaged(state.staged);
+  fresh = false; (state.jobs || []).forEach(onTransfer); fresh = true;
+}
 addEventListener("contextmenu", e => { if (!e.target.closest("input")) e.preventDefault(); });
 (async function () {
   await loadWords();
@@ -486,9 +523,5 @@ addEventListener("contextmenu", e => { if (!e.target.closest("input")) e.prevent
     drag(false);
     id ? send(id, paths) : setStaged(paths);
   }, false);
-  await reload();
-  if (state.notice) notice(state.notice);
-  if (state.staged && state.staged.length) setStaged(state.staged);
-  (state.jobs || []).forEach(onTransfer);
-  fresh = true;
+  await fillAll();
 })();

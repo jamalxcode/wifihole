@@ -6,9 +6,8 @@ import (
 	"time"
 )
 
-// Vault is what the system offers to protect keys in a file: Android's Keystore, or Windows'
-// own encryption. On a Mac that would be the Keychain, which keeps asking for a password, so
-// there the file is only closed to other users.
+// Vault ties the files with keys to this one device: with the Secure Enclave on a Mac, the TPM
+// on Windows, and the Keystore on Android. None of them ever asks for a password.
 type Vault interface {
 	Seal(b []byte) ([]byte, error)
 	Open(b []byte) ([]byte, error)
@@ -49,6 +48,9 @@ func writeSecret(path string, b []byte, v Vault) error {
 				return writeAtomic(path, append(append([]byte{}, sealed...), s...))
 			}
 		}
+	}
+	if old, err := os.ReadFile(path); err == nil && bytes.HasPrefix(old, sealed) {
+		return os.ErrPermission // never go back to an open file; keep what is there
 	}
 	return writeAtomic(path, b)
 }

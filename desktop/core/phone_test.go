@@ -3,14 +3,10 @@
 package core
 
 import (
-	"crypto/x509"
-	"encoding/base64"
-	"encoding/pem"
 	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -75,6 +71,7 @@ func bootPhone(t *testing.T, name string, port int, others ...int) (*box, *fakeP
 }
 
 func TestPhoneBothWays(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	a := boot(t, d, "A", 49101, 49102)
 	b, p := bootPhone(t, "Phone", 49102, 49101)
@@ -119,6 +116,7 @@ func TestPhoneBothWays(t *testing.T) {
 }
 
 func TestPhoneStopsAndMoves(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	a := boot(t, d, "A", 49111, 49112)
 	b, _ := bootPhone(t, "Phone", 49112, 49111)
@@ -142,27 +140,25 @@ func TestPhoneStopsAndMoves(t *testing.T) {
 	until(t, "sent", func() bool { return b.last().State == "done" })
 }
 
-// An update from version 2.0 must not cost the phone its pairing.
-func TestKeepsOldPhoneIdentity(t *testing.T) {
+// The shared key and the old private key of earlier versions must not stay on the disk.
+func TestOldKeysAreDestroyed(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
-	c, err := loadIdentity(d, nil)
-	if err != nil {
+	for _, f := range []string{"devices.json", "identity.pem", "identity.txt", "identity.pem.locked"} {
+		os.WriteFile(filepath.Join(d, f), []byte("old key"), 0o600)
+	}
+	os.WriteFile(filepath.Join(d, "settings.json"), []byte(`{"name":"Mine"}`), 0o600)
+	e, err := New(d, Events{})
+	if err != nil || !e.Renewed() || e.Settings().Name != "Mine" {
 		t.Fatal(err)
 	}
-	b, _ := os.ReadFile(filepath.Join(d, "identity.pem"))
-	x, rest := pem.Decode(b)
-	k, _ := pem.Decode(rest)
-	if _, err := x509.ParsePKCS8PrivateKey(k.Bytes); err != nil {
-		t.Fatal(err)
+	l, _ := os.ReadDir(d)
+	for _, f := range l {
+		if f.Name() != "settings.json" && f.Name() != identityFile {
+			t.Error("still there:", f.Name())
+		}
 	}
-	old := base64.StdEncoding.EncodeToString(x.Bytes) + "\n" + base64.StdEncoding.EncodeToString(k.Bytes) + "\n"
-	os.Remove(filepath.Join(d, "identity.pem"))
-	os.WriteFile(filepath.Join(d, "identity.txt"), []byte(old), 0o600)
-	n, err := loadIdentity(d, nil)
-	if err != nil || Fingerprint(n.Certificate[0]) != Fingerprint(c.Certificate[0]) {
-		t.Fatal("became a different device", err)
-	}
-	if l, _ := os.ReadDir(d); len(l) != 1 || !strings.HasSuffix(l[0].Name(), ".pem") {
-		t.Error(l)
+	if e, _ = New(d, Events{}); e.Renewed() {
+		t.Error("says it twice")
 	}
 }

@@ -1,4 +1,5 @@
 #import <Cocoa/Cocoa.h>
+#import <LocalAuthentication/LocalAuthentication.h>
 #include "_cgo_export.h"
 
 @interface WifiholeService : NSObject
@@ -94,4 +95,22 @@ void *wifiholeCopiedPicture(int *n) {
         *n = (int)[png length];
     });
     return out;
+}
+
+// 1: it is the owner, 0: it isn't, or they changed their mind, 2: there is nothing to ask for.
+// Not to be called on the main thread.
+int wifiholeProve(const char *why) {
+    LAContext *c = [[LAContext alloc] init];
+    NSString *text = [NSString stringWithUTF8String:why];
+    if (![c canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication error:nil]) { [c release]; return 2; }
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block int answer = 0;
+    [c evaluatePolicy:LAPolicyDeviceOwnerAuthentication localizedReason:text reply:^(BOOL ok, NSError *e) {
+        answer = ok ? 1 : 0;
+        dispatch_semaphore_signal(done);
+    }];
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    dispatch_release(done);
+    [c release];
+    return answer;
 }

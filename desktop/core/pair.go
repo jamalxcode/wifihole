@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -40,6 +41,8 @@ type pairing struct {
 	found map[string]*pairPeer
 	sess  *pairSess
 	state PairState
+	udp   *net.UDPConn
+	tcp   net.Listener
 }
 
 type pairPeer struct {
@@ -60,13 +63,27 @@ type pairSess struct {
 func (e *Engine) PairStart() {
 	p := &pairing{id: hex.EncodeToString(random(8)), found: map[string]*pairPeer{}}
 	p.state = PairState{Stage: "looking", Found: []Device{}}
+	e.pairDrop()
+	// The only fixed port, and open only while the pairing screen is.
+	u, err := e.listen(e.udpPort)
+	if err == nil {
+		if p.tcp, err = net.Listen("tcp4", ":0"); err != nil {
+			u.Close()
+		} else {
+			p.udp = u
+		}
+	}
 	e.mu.Lock()
-	old := e.pair
 	e.pair = p
 	e.mu.Unlock()
-	if old != nil && old.sess != nil && old.sess.conn != nil {
-		old.sess.conn.Close()
+	if err != nil {
+		e.pairShow(p, func(x *PairState) {
+			x.Stage, x.Error = "error", "Another app is using the network port for pairing. Close it and try again."
+		})
+		return
 	}
+	go e.pairListen(p, u)
+	go e.pairAccept(p)
 	e.pairShow(p, nil)
 	go func() {
 		end := time.Now().Add(pairLimit)
@@ -98,15 +115,24 @@ func (e *Engine) PairStart() {
 			}
 			look := e.pairPacket(p, "look")
 			for _, a := range direct {
-				_, _ = e.sock().WriteToUDP(look, a)
+				e.pairPost(p, look, a)
 			}
-			_, _ = e.spread(look, i%5 == 0)
+			e.pairSpread(p, look, i%5 == 0)
 			time.Sleep(2 * time.Second)
 		}
 	}()
 }
 
 func (e *Engine) PairStop() {
+	e.showMu.Lock()
+	defer e.showMu.Unlock()
+	if e.pairDrop() && e.ev.Pair != nil {
+		e.ev.Pair(PairState{Stage: "off", Found: []Device{}})
+	}
+}
+
+// pairDrop ends pairing without a word.
+func (e *Engine) pairDrop() bool {
 	e.mu.Lock()
 	p := e.pair
 	e.pair = nil
@@ -114,12 +140,130 @@ func (e *Engine) PairStop() {
 	if p != nil && p.sess != nil {
 		c = p.sess.conn
 	}
+	p.shut()
 	e.mu.Unlock()
 	if c != nil {
 		c.Close()
 	}
-	if p != nil && e.ev.Pair != nil {
-		e.ev.Pair(PairState{Stage: "off", Found: []Device{}})
+	return p != nil
+}
+
+// shut closes the door again. e.mu must be held.
+func (p *pairing) shut() {
+	if p != nil && p.udp != nil {
+		p.udp.Close()
+	}
+	if p != nil && p.tcp != nil {
+		p.tcp.Close()
+	}
+}
+
+func (e *Engine) pairPost(p *pairing, b []byte, to *net.UDPAddr) {
+	e.mu.Lock()
+	u := p.udp
+	e.mu.Unlock()
+	if u != nil {
+		_ = e.post(u, b, to)
+	}
+}
+
+func (e *Engine) pairSpread(p *pairing, b []byte, wide bool) {
+	for _, n := range e.localNets() {
+		if n.IP.IsLoopback() {
+			continue
+		}
+		e.pairPost(p, b, &net.UDPAddr{IP: broadcastOf(n), Port: Port})
+		if wide {
+			for i, ip := range sweep(n) {
+				e.pairPost(p, b, &net.UDPAddr{IP: ip, Port: Port})
+				if i%32 == 31 {
+					time.Sleep(5 * time.Millisecond)
+				}
+			}
+		}
+	}
+	e.mu.Lock()
+	t := e.testTargets
+	e.mu.Unlock()
+	for _, a := range t {
+		e.pairPost(p, b, a)
+	}
+}
+
+func (e *Engine) pairListen(p *pairing, u *net.UDPConn) {
+	buf := make([]byte, 2048)
+	for {
+		n, from, err := u.ReadFromUDP(buf)
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		var b pairBeacon
+		if onLAN(from.IP, e.localNets()) && json.Unmarshal(buf[:n], &b) == nil && b.App == proto {
+			e.hearPair(b, from)
+		}
+	}
+}
+
+func (e *Engine) pairAccept(p *pairing) {
+	slots := make(chan bool, 4)
+	for {
+		c, err := p.tcp.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		if !onLAN(c.RemoteAddr().(*net.TCPAddr).IP, e.localNets()) {
+			c.Close()
+			continue
+		}
+		select {
+		case slots <- true:
+			go func() {
+				raw := e.wrap(c)
+				_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
+				e.pairServe(p, raw, func() { <-slots })
+				raw.Close()
+			}()
+		default:
+			c.Close()
+		}
+	}
+}
+
+// pairRetune keeps the pairing screen working when the device changes networks.
+func (e *Engine) pairRetune() {
+	e.mu.Lock()
+	p := e.pair
+	var old *net.UDPConn
+	if p != nil {
+		old, p.udp = p.udp, nil
+	}
+	e.mu.Unlock()
+	if old == nil {
+		return
+	}
+	old.Close()
+	for i := 0; i < 10; i++ {
+		if u, err := e.listen(e.udpPort); err == nil {
+			e.mu.Lock()
+			if e.pair != p {
+				e.mu.Unlock()
+				u.Close()
+				return
+			}
+			p.udp = u
+			e.mu.Unlock()
+			go e.pairListen(p, u)
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
 	}
 }
 
@@ -128,7 +272,7 @@ func (e *Engine) pairPacket(p *pairing, kind string) []byte {
 	defer e.mu.Unlock()
 	// Everyone on the Wi-Fi can read this, so it says only what kind of device it is. The
 	// name follows over the encrypted connection.
-	b, _ := json.Marshal(pairBeacon{proto, kind, p.id, kindName(osName()), osName(), e.port})
+	b, _ := json.Marshal(pairBeacon{proto, kind, p.id, kindName(osName()), osName(), p.tcp.Addr().(*net.TCPAddr).Port})
 	return b
 }
 
@@ -145,6 +289,8 @@ func kindName(os string) string {
 }
 
 func (e *Engine) pairShow(p *pairing, f func(*PairState)) {
+	e.showMu.Lock() // one at a time, or an older picture could arrive last and stay
+	defer e.showMu.Unlock()
 	e.mu.Lock()
 	if e.pair != p {
 		e.mu.Unlock()
@@ -180,7 +326,7 @@ func (e *Engine) hearPair(b pairBeacon, from *net.UDPAddr) {
 		e.pairShow(p, nil)
 	}
 	if b.Type == "look" {
-		_, _ = e.sock().WriteToUDP(e.pairPacket(p, "here"), from)
+		e.pairPost(p, e.pairPacket(p, "here"), from)
 	}
 }
 
@@ -202,15 +348,12 @@ func (e *Engine) PairPick(id string) {
 			time.Sleep(time.Second)
 			raw, err = e.dial(to.addr, to.Port)
 		}
-		if err == nil {
-			_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
-			err = knock(raw, gatePair, "")
-		}
 		if err != nil {
 			e.pairEnd(p, s, errors.New("couldn't reach "+to.Name))
 			return
 		}
 		defer raw.Close()
+		_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
 		e.mu.Lock()
 		s.conn = raw
 		e.mu.Unlock()
@@ -232,7 +375,9 @@ func (e *Engine) PairConfirm(yes bool) {
 	}
 }
 
-func (e *Engine) pairServe(p *pairing, raw net.Conn) {
+func (e *Engine) pairServe(p *pairing, raw net.Conn, seated func()) {
+	free := sync.OnceFunc(seated)
+	defer free()
 	cert, _, _ := e.me()
 	c := tls.Server(raw, tlsConfig(cert))
 	if c.Handshake() != nil {
@@ -259,6 +404,7 @@ func (e *Engine) pairServe(p *pairing, raw net.Conn) {
 	if old != nil && old.conn != nil {
 		old.conn.Close()
 	}
+	free() // the rest takes as long as the person needs
 	e.pairEnd(p, s, e.pairTalk(p, s, c, false, m))
 }
 
@@ -280,17 +426,20 @@ func (e *Engine) pairEnd(p *pairing, s *pairSess, err error) {
 	e.mu.Lock()
 	if e.pair == p {
 		e.pair = nil
+		p.shut()
 	}
 	e.mu.Unlock()
+	e.tune()
 	e.sendDevices()
 	e.Refresh()
+	e.tell()
 }
 
 // pairCode is the number both screens show. The side that connects commits to its random
 // value before seeing the other's, so a device in the middle gets one blind guess in a million.
 func pairCode(client, server string, nc, ns []byte) string {
 	h := sha256.New()
-	h.Write([]byte("wifihole-pair-2|" + client + "|" + server + "|"))
+	h.Write([]byte("wifihole-pair-3|" + client + "|" + server + "|"))
 	h.Write(nc)
 	h.Write(ns)
 	return fmt.Sprintf("%06d", binary.BigEndian.Uint32(h.Sum(nil))%1000000)
@@ -299,7 +448,6 @@ func pairCode(client, server string, nc, ns []byte) string {
 func (e *Engine) pairTalk(p *pairing, s *pairSess, c *tls.Conn, client bool, first message) error {
 	gone := errors.New("the other device stopped pairing. Start again on both")
 	_, me, name := e.me()
-	member := e.circleCopy().paired()
 	nonce := random(32)
 	var them, nm message
 	var err error
@@ -308,7 +456,7 @@ func (e *Engine) pairTalk(p *pairing, s *pairSess, c *tls.Conn, client bool, fir
 			return gone
 		}
 		sum := sha256.Sum256(nonce)
-		if writeMsg(c, message{V: proto, ID: p.id, Name: name, OS: osName(), Member: member, Commit: hex.EncodeToString(sum[:])}) != nil {
+		if writeMsg(c, message{V: proto, ID: p.id, Name: name, OS: osName(), Commit: hex.EncodeToString(sum[:])}) != nil {
 			return gone
 		}
 		if them, err = readMsg(c, 4096); err != nil {
@@ -323,7 +471,7 @@ func (e *Engine) pairTalk(p *pairing, s *pairSess, c *tls.Conn, client bool, fir
 		}
 	} else {
 		them = first
-		if writeMsg(c, message{V: proto, Name: name, OS: osName(), Member: member, Nonce: hex.EncodeToString(nonce)}) != nil {
+		if writeMsg(c, message{V: proto, Name: name, OS: osName(), Nonce: hex.EncodeToString(nonce)}) != nil {
 			return gone
 		}
 		if nm, err = readMsg(c, 4096); err != nil {
@@ -346,15 +494,9 @@ func (e *Engine) pairTalk(p *pairing, s *pairSess, c *tls.Conn, client bool, fir
 	if err != nil {
 		return gone
 	}
-	other := Member{shortName(them.Name), osLabel(them.OS), ""}
-	if member && them.Member {
-		e.mu.Lock()
-		_, known := e.circle.Members[fp]
-		e.mu.Unlock()
-		if known {
-			return errors.New(other.Name + " is already paired with this device")
-		}
-		return errors.New("both devices are already paired with others. On one of them, open Settings and choose Forget all devices, then pair again")
+	other := Friend{Name: shortName(them.Name), OS: osLabel(them.OS), Cert: c.ConnectionState().PeerCertificates[0].Raw}
+	if _, err := publicKey(other.Cert); err != nil || fp == me {
+		return gone
 	}
 	code := ""
 	if client {
@@ -368,16 +510,16 @@ func (e *Engine) pairTalk(p *pairing, s *pairSess, c *tls.Conn, client bool, fir
 	e.pairShow(p, func(x *PairState) { x.Stage, x.Peer, x.Code, x.Error = "code", other.Name, code, "" })
 
 	_ = c.SetDeadline(time.Now().Add(2 * time.Minute))
-	heard := make(chan message, 2)
+	heard := make(chan message, 3)
 	go func() {
-		for i := 0; i < 2; i++ {
+		for i := 0; i < 3; i++ {
 			m, err := readMsg(c, maxFrame)
 			if err != nil {
 				close(heard)
 				return
 			}
 			heard <- m
-			if !m.OK {
+			if m.Reason != "" || m.Done {
 				return
 			}
 		}
@@ -410,55 +552,32 @@ func (e *Engine) pairTalk(p *pairing, s *pairSess, c *tls.Conn, client bool, fir
 			}
 		}
 	}
-	if holds(client, member, them.Member) {
-		e.mu.Lock()
-		var before *Circle
-		if e.circle != nil {
-			before = e.circle.copy()
-		}
-		undo := func() error { // it never arrived, so don't list a device that isn't paired
-			e.mu.Lock()
-			e.circle = before
-			_ = e.saveCircle()
-			e.mu.Unlock()
-			return gone
-		}
-		if e.circle == nil {
-			e.circle = &Circle{Epoch: 1, Key: hex.EncodeToString(random(32)), Members: map[string]Member{}}
-		}
-		e.circle.Members[me] = Member{name, osName(), e.kind}
-		e.circle.Members[fp] = other
-		err := e.saveCircle()
-		st := e.circle.copy()
-		e.mu.Unlock()
-		if err != nil {
-			return err
-		}
-		if writeMsg(c, message{State: st}) != nil {
-			return undo()
-		}
-		if m, open := <-heard; !open || !m.Done {
-			return undo()
-		}
-		return nil
-	}
-	m, open := <-heard
-	if !open || !m.State.valid() {
+	// Each keeps the other's certificate, and hears about the devices it already has.
+	e.mu.Lock()
+	news := e.book.news()
+	e.mu.Unlock()
+	if writeMsg(c, message{News: news}) != nil {
 		return gone
 	}
-	if _, ok := m.State.Members[me]; !ok {
+	m, open := <-heard
+	if !open || m.News == nil {
 		return gone
 	}
 	e.mu.Lock()
-	e.circle = m.State.copy()
-	err = e.saveCircle()
+	before := e.book.copy()
+	e.book.welcome(fp, other, m.News, me)
+	delete(e.keys, fp)
+	err = e.saveBook()
 	e.mu.Unlock()
-	if err != nil {
-		return err
+	if err == nil {
+		err = writeMsg(c, message{Done: true})
 	}
-	_ = writeMsg(c, message{Done: true})
+	if m, open := <-heard; err != nil || !open || !m.Done { // it didn't arrive there, so don't list a device that isn't paired
+		e.mu.Lock()
+		e.book = before
+		_ = e.saveBook()
+		e.mu.Unlock()
+		return gone
+	}
 	return nil
 }
-
-// holds says whether this side hands over the key: whoever has one, or else the side that connected.
-func holds(client, mine, theirs bool) bool { return mine || !theirs && client }

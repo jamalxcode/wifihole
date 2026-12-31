@@ -23,6 +23,7 @@ The first request, in short: something like AirDrop that works across Windows, M
 | Updates (2.4) | A Check for updates button on every device. It asks GitHub only when pressed, because "no records" also means not telling a server every day that the app is in use. |
 | Critique of privacy, then the fixes (2.5) | Two weak spots: a stolen device could bring in another one unasked, and the signing keys were all on GitHub. Now every new device needs a yes on each of the others, and the phone can be locked with a fingerprint. |
 | Where keys may be | "On the local hard disk the app is installed on, nothing on GitHub or remotely or on another device." App keys stay out of backups and roaming profiles. The signing keys are only on the Mac. |
+| No shared key (2.6) | "A separate key for each device." The key that all devices shared is gone: each pair works out its own. Keys are tied to the hardware, removing needs a yes everywhere, computers can be locked too, and the app is quieter on the network. Everyone had to pair once more. |
 | The icon | A worm coming out of its hole with a file in its mouth. |
 
 ## What the big change did
@@ -32,7 +33,7 @@ Version 1 was built for strangers in the same room, so it had to ask every time.
 - **No Accept button.** Being paired is the permission.
 - **No visible or hidden switch.** Nobody else can see the device at all.
 - **Pair with one, then just say yes.** A new phone pairs with the Mac. The PC learns about it from the Mac and asks once. Until 2.4 it didn't ask, which would have let a stolen device bring in others.
-- **Losing a device is covered.** Remove it on any other device and the shared key changes, so the lost one is locked out. A device that was off at the time locks it out as soon as it next meets one of the others.
+- **Losing a device is covered.** Remove it on any other device and it is shut out there at once. The others pause it as soon as they hear, and ask. That way a stolen device can't throw out the rest.
 
 ## Principles
 
@@ -64,10 +65,9 @@ Version 1 was built for strangers in the same room, so it had to ask every time.
 
 Written down so nobody has to guess:
 
-- All your devices share one key, which they use to find each other. Each has a copy. It no longer lets anything in by itself, but it isn't strictly one key per device.
-- A stolen device that is still approved can remove your other devices from the group, until you remove it.
-- A program running under your own account can get at the keys on a Mac or a PC.
-- Someone on the Wi-Fi can tell that Wifihole is in use, though not what it sends.
+- A stolen device that you haven't removed yet can still send to the others, and can pause them until you answer.
+- A program running under your own account can ask the hardware to unlock the keys, just as Wifihole does. It can't take them to another computer.
+- Someone who watches the Wi-Fi closely can see that two devices talk, when, and roughly how much.
 - The system keeps traces of its own, such as recent files.
 - Only the Mac has the signing keys. If it's lost, the phone app has to be reinstalled and paired again.
 - Nobody outside has reviewed it.
@@ -76,10 +76,6 @@ Written down so nobody has to guess:
 
 Suggested but not chosen yet:
 
-- A separate key for each pair of devices, instead of a shared one
-- Asking before one device can remove another
-- Touch ID and Windows Hello locks on computers
-- A changing port and fewer signals, so the app is harder to spot
 
 - Send the clipboard: copy on one device, open on another
 - A photo picker on Android

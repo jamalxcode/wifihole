@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -17,6 +18,7 @@ import (
 )
 
 func TestOnlyThisNetwork(t *testing.T) {
+	t.Parallel()
 	nets := []*net.IPNet{{IP: net.IPv4(192, 168, 1, 20).To4(), Mask: net.CIDRMask(24, 32)}}
 	for ip, want := range map[string]bool{"192.168.1.7": true, "192.168.2.7": false, "10.0.0.1": false, "8.8.8.8": false, "::1": false, "100.101.1.1": false, "192.168.1.255": false} {
 		if onLAN(net.ParseIP(ip), nets) != want {
@@ -29,6 +31,7 @@ func TestOnlyThisNetwork(t *testing.T) {
 }
 
 func TestNamesCannotEscape(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	in := filepath.Join(root, "in")
 	var files []fileInfo
@@ -71,6 +74,8 @@ type box struct {
 	hook func(Transfer)
 }
 
+const testTTL = 13 * time.Second
+
 func boot(t *testing.T, dir, name string, port int, others ...int) *box {
 	b := prepare(t, dir, name, port, others...)
 	if err := b.Start(); err != nil {
@@ -97,6 +102,7 @@ func prepare(t *testing.T, dir, name string, port int, others ...int) *box {
 		t.Fatal(err)
 	}
 	b.Engine = e
+	e.slowGap, e.ttl = 4*time.Second, testTTL // so that the tests don't take all day
 	e.TestMode(port, others)
 	e.SetFolder(filepath.Join(dir, "in"))
 	e.SetName(name)
@@ -165,6 +171,14 @@ func paired(t *testing.T, a, b *box) {
 	until(t, "online", func() bool { return a.online(b) && b.online(a) })
 }
 
+func (b *box) bookCopy() Book { b.Engine.mu.Lock(); defer b.Engine.mu.Unlock(); return b.book.copy() }
+
+func (b *box) keyWith(o *box) string {
+	b.Engine.mu.Lock()
+	defer b.Engine.mu.Unlock()
+	return b.pairKey(o.fp)
+}
+
 // asks returns who brought o in, "" if that isn't known, or "-" if o needs no approval here.
 func (b *box) asks(o *box) string {
 	for _, d := range b.Devices() {
@@ -222,12 +236,13 @@ func digestOf(p string) (string, error) {
 }
 
 func TestPairOnceThenThirdJoins(t *testing.T) {
+	t.Parallel()
 	d := []string{t.TempDir(), t.TempDir(), t.TempDir()}
 	a, b := boot(t, d[0], "A", 48901, 48902, 48903), boot(t, d[1], "B", 48902, 48901, 48903)
 	paired(t, a, b)
 	c := boot(t, d[2], "C", 48903, 48901, 48902)
 	paired(t, c, b) // C has never met A
-	until(t, "A asks about C", func() bool { return a.asks(c) == "B" && c.online(a) })
+	until(t, "A asks about C", func() bool { return a.asks(c) == "B" && c.online(a) && a.online(c) })
 	f := file(t, "x.bin", 3<<20)
 	// Until somebody says yes on A, nothing goes in or out.
 	if _, err := c.Send(a.fp, []string{f}); err != nil {
@@ -262,34 +277,45 @@ func TestPairOnceThenThirdJoins(t *testing.T) {
 	a2 := boot(t, d[0], "A", 48901, 48902, 48903)
 	until(t, "still paired after a restart", func() bool { return a2.online(b) && b.online(a2) })
 
-	// Remove C while B is switched off. B must learn it later, and C must be shut out.
+	// Remove C while B is switched off. A shuts it out at once. B hears of it later, pauses C
+	// and asks.
 	b.Close()
 	until(t, "B gone", func() bool { return !a2.online(b) })
 	a2.Remove(c.fp)
 	b2 := boot(t, d[1], "B", 48902, 48901, 48903)
-	until(t, "B learns the new key", func() bool { return b2.circleCopy().Key == a2.circleCopy().Key && len(b2.Devices()) == 1 })
-	time.Sleep(peerTTL + 5*time.Second)
-	if a2.online(c) || b2.online(c) {
+	until(t, "B asks about the removal", func() bool { return b2.asks(c) == "A" })
+	n := len(b2.news)
+	if _, err := c.Send(b2.fp, []string{f}); err == nil {
+		until(t, "paused", func() bool { return c.last().State == "failed" })
+	}
+	if len(b2.news) != n {
+		t.Error("a paused device could send")
+	}
+	b2.Remove(c.fp)
+	time.Sleep(testTTL + 5*time.Second)
+	if a2.online(c) || b2.online(c) || len(a2.Devices()) != 1 || len(b2.Devices()) != 1 {
 		t.Error("the removed device is still accepted")
 	}
 	if !a2.online(b2) || !b2.online(a2) {
-		t.Error("the remaining two lost each other")
+		t.Error("the remaining two lost each other", a2.online(b2), b2.online(a2), time.Until(a2.quick), len(a2.ears), len(b2.ears), a2.known[b2.fp], b2.known[a2.fp], len(a2.wake))
 	}
 }
 
 func TestSayingNoPairsNothing(t *testing.T) {
+	t.Parallel()
 	a, b := boot(t, t.TempDir(), "A", 48911, 48912), boot(t, t.TempDir(), "B", 48912, 48911)
 	pairUp(t, a, b, true, false)
 	until(t, "both told", func() bool { return a.pairState().Stage == "error" && b.pairState().Stage == "error" })
 	if len(a.Devices())+len(b.Devices()) != 0 {
 		t.Error("paired anyway")
 	}
-	if a.circleCopy() != nil || b.circleCopy() != nil {
-		t.Error("kept a key")
+	if len(a.bookCopy().Friends)+len(b.bookCopy().Friends) != 0 {
+		t.Error("kept something")
 	}
 }
 
 func TestBothTapAtOnce(t *testing.T) {
+	t.Parallel()
 	a, b := boot(t, t.TempDir(), "A", 48916, 48917), boot(t, t.TempDir(), "B", 48917, 48916)
 	a.PairStart()
 	b.PairStart()
@@ -305,85 +331,8 @@ func TestBothTapAtOnce(t *testing.T) {
 	until(t, "paired", func() bool { return a.online(b) && b.online(a) })
 }
 
-// Somebody else on the Wi-Fi must learn nothing: no name, no id, no certificate.
-func TestStrangerSeesNothing(t *testing.T) {
-	spy, _ := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 48929})
-	defer spy.Close()
-	a, b := boot(t, t.TempDir(), "SecretName", 48921, 48922), boot(t, t.TempDir(), "B", 48922, 48921)
-	paired(t, a, b)
-	a.Engine.mu.Lock()
-	a.testTargets = append(a.testTargets, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 48929})
-	a.Engine.mu.Unlock()
-	buf := make([]byte, 4096)
-	seen := map[string]bool{}
-	size := 0
-	for i := 0; i < 3; i++ {
-		spy.SetReadDeadline(time.Now().Add(10 * time.Second))
-		n, err := spy.Read(buf)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if bytes.Contains(buf[:n], []byte("Secret")) || bytes.Contains(buf[:n], []byte(a.fp[:16])) || bytes.Contains(buf[:n], []byte("wifihole")) {
-			t.Error("readable announcement")
-		}
-		if size != 0 && n != size {
-			t.Error("size varies")
-		}
-		size = n
-		seen[string(buf[:16])] = true
-	}
-	if len(seen) != 3 {
-		t.Error("announcements repeat, so the device can be followed")
-	}
-	// An hour-old recording must not draw an answer.
-	old, _ := json.Marshal(beacon{"hello", b.fp, "B", "mac", 48922, time.Now().Add(-time.Hour).UnixMilli(), "x", ""})
-	spy.WriteToUDP(seal(a.circleCopy().Key, old), &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 48921})
-	a.Engine.mu.Lock()
-	a.testTargets = nil
-	a.Engine.mu.Unlock()
-	time.Sleep(300 * time.Millisecond)
-	for { // drop what was already on its way
-		spy.SetReadDeadline(time.Now().Add(1500 * time.Millisecond))
-		if _, from, err := spy.ReadFromUDP(buf); err != nil {
-			break
-		} else {
-			t.Log("late packet from", from)
-		}
-	}
-	// Knocking without the key gets a random question and then silence.
-	for _, kind := range []byte{gateMember, gatePair} {
-		c, err := net.Dial("tcp4", "127.0.0.1:48921")
-		if err != nil {
-			t.Fatal(err)
-		}
-		knock(c, kind, strings.Repeat("0", 64))
-		x := tls.Client(c, &tls.Config{InsecureSkipVerify: true})
-		c.SetDeadline(time.Now().Add(3 * time.Second))
-		if x.Handshake() == nil || len(x.ConnectionState().PeerCertificates) > 0 {
-			t.Error("showed its certificate to a stranger")
-		}
-		c.Close()
-	}
-}
-
-// Someone who copied a device's announcement must not receive its files.
-func TestImpostorGetsNothing(t *testing.T) {
-	a, b := boot(t, t.TempDir(), "A", 48931, 48932), boot(t, t.TempDir(), "B", 48932, 48931)
-	paired(t, a, b)
-	key := a.circleCopy().Key
-	fake := Peer{ID: strings.Repeat("ab", 32), Name: "Mum", Addr: "127.0.0.1", Port: 48932, key: key, seen: time.Now()}
-	if _, err := a.connect(fake, "sync"); err == nil || err.Error() != "unapproved here" {
-		t.Error("called a device that nobody approved:", err)
-	}
-	a.Engine.mu.Lock()
-	a.circle.Members[fake.ID] = Member{"Mum", "mac", ""} // approved, but somebody else answers in its place
-	a.Engine.mu.Unlock()
-	if _, err := a.connect(fake, "sync"); err == nil || !strings.Contains(err.Error(), "different device") {
-		t.Error(err)
-	}
-}
-
 func TestBreakAndResume(t *testing.T) {
+	t.Parallel()
 	d := []string{t.TempDir(), t.TempDir()}
 	a, b := boot(t, d[0], "A", 48941, 48942), boot(t, d[1], "B", 48942, 48941)
 	paired(t, a, b)
@@ -424,6 +373,7 @@ func TestBreakAndResume(t *testing.T) {
 }
 
 func TestRetryAfterRestartOfReceiver(t *testing.T) {
+	t.Parallel()
 	d := []string{t.TempDir(), t.TempDir()}
 	a, b := boot(t, d[0], "A", 48951, 48952), boot(t, d[1], "B", 48952, 48951)
 	paired(t, a, b)
@@ -458,6 +408,7 @@ func TestRetryAfterRestartOfReceiver(t *testing.T) {
 }
 
 func TestReasons(t *testing.T) {
+	t.Parallel()
 	d := []string{t.TempDir(), t.TempDir()}
 	a, b := boot(t, d[0], "A", 48961, 48962), boot(t, d[1], "B", 48962, 48961)
 	paired(t, a, b)
@@ -523,50 +474,30 @@ func TestReasons(t *testing.T) {
 }
 
 func TestStaysListedWithoutBroadcast(t *testing.T) {
+	t.Parallel()
 	a, b := boot(t, t.TempDir(), "A", 48971, 48972), boot(t, t.TempDir(), "B", 48972, 48971)
 	paired(t, a, b)
 	for _, x := range []*box{a, b} {
 		x.Engine.mu.Lock()
-		x.testTargets = nil
+		x.testTargets, x.testNoCast = nil, true
 		x.Engine.mu.Unlock()
 	}
-	time.Sleep(peerTTL + 2*time.Second)
+	time.Sleep(testTTL + 2*time.Second)
 	if !a.online(b) || !b.online(a) {
 		t.Error("lost each other")
 	}
 }
 
-func TestCircleMerge(t *testing.T) {
-	k := func(c string) string { return strings.Repeat(c, 64) }
-	m := func(l ...string) map[string]Member {
-		r := map[string]Member{}
-		for _, x := range l {
-			r[k(x)] = Member{x, "mac", ""}
-		}
-		return r
-	}
-	x := &Circle{Epoch: 2, Key: k("1"), Members: m("a", "b"), Removed: []string{k("c")}, Old: []string{k("0")}}
-	y := &Circle{Epoch: 2, Key: k("2"), Members: m("a", "b", "c", "d"), Removed: []string{k("d")}, Old: []string{k("0")}}
-	p, q := x.copy(), y.copy()
-	p.merge(y, "")
-	q.merge(x, "")
-	if p.digest() != q.digest() || len(p.Members) != 2 || p.Key != k("2") || !has(p.Old, k("1")) || !has(q.Old, k("1")) {
-		t.Errorf("%+v\n%+v", p, q)
-	}
-	if _, err := hex.DecodeString(p.Key); err != nil {
-		t.Error(err)
-	}
-}
-
 // While pairing, a device found once must stay on the list even if broadcasts don't get through.
 func TestPairListIsSteady(t *testing.T) {
+	t.Parallel()
 	a, b := boot(t, t.TempDir(), "A", 48981, 48982), boot(t, t.TempDir(), "B", 48982, 48981)
 	a.PairStart()
 	b.PairStart()
 	until(t, "found", func() bool { return len(a.pairState().Found) == 1 && len(b.pairState().Found) == 1 })
 	for _, x := range []*box{a, b} {
 		x.Engine.mu.Lock()
-		x.testTargets = nil
+		x.testTargets, x.testNoCast = nil, true
 		x.Engine.mu.Unlock()
 	}
 	for i := 0; i < 30; i++ {
@@ -576,3 +507,100 @@ func TestPairListIsSteady(t *testing.T) {
 		}
 	}
 }
+
+// Somebody else on the Wi-Fi must learn nothing: no name, no id, no certificate, no pattern.
+func TestStrangerSeesNothing(t *testing.T) {
+	t.Parallel()
+	a, b := boot(t, t.TempDir(), "SecretName", 48921, 48922), boot(t, t.TempDir(), "B", 48922, 48921)
+	paired(t, a, b)
+	var mu sync.Mutex
+	var heads = map[string]bool{}
+	sizes, n := map[int]bool{}, 0
+	a.Engine.mu.Lock()
+	a.testPost = func(p []byte, _ *net.UDPAddr) {
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		heads[string(p[:16])], sizes[len(p)] = true, true
+		if bytes.Contains(p, []byte("Secret")) || bytes.Contains(p, []byte(a.fp[:16])) || bytes.Contains(p, []byte("wifihole")) {
+			t.Error("readable announcement")
+		}
+	}
+	k, port := a.pairKey(b.fp), a.Engine.port
+	a.Engine.mu.Unlock()
+	time.Sleep(14 * time.Second)
+	mu.Lock()
+	if n < 3 || len(heads) < 3 || len(sizes) < 3 {
+		t.Error("announcements look alike", n, len(heads), len(sizes))
+	}
+	mu.Unlock()
+	if p := earPort(k, a.fp, today()); p == earPort(k, a.fp, today()+1) || p == earPort(k, b.fp, today()) || port == Port {
+		t.Error("ports don't change")
+	}
+	// Nothing listens on a fixed port once pairing is over.
+	if u, err := net.ListenUDP("udp4", &net.UDPAddr{Port: 48921}); err != nil {
+		t.Error("the pairing port is still open", err)
+	} else {
+		u.Close()
+	}
+	// An hour-old recording must not draw an answer.
+	answers := 0
+	a.Engine.mu.Lock()
+	a.slowGap = time.Hour
+	a.quick = time.Time{}
+	a.testPost = func([]byte, *net.UDPAddr) { mu.Lock(); answers++; mu.Unlock() }
+	a.Engine.mu.Unlock()
+	b.Close()
+	time.Sleep(5 * time.Second)
+	mu.Lock()
+	answers = 0
+	mu.Unlock()
+	old, _ := json.Marshal(beacon{"hello", "B", "mac", "", 48922, 48922, time.Now().Add(-time.Hour).UnixMilli(), "x"})
+	c, _ := net.Dial("udp4", fmt.Sprintf("127.0.0.1:%d", earPort(k, a.fp, today())))
+	c.Write(seal(k, b.fp, old))
+	time.Sleep(time.Second)
+	mu.Lock()
+	if answers != 0 {
+		t.Error("answered a recording")
+	}
+	mu.Unlock()
+	// Knocking without the key gets a random question and then silence.
+	raw, err := net.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	knock(raw, strings.Repeat("0", 64), b.fp)
+	x := tls.Client(raw, &tls.Config{InsecureSkipVerify: true})
+	raw.SetDeadline(time.Now().Add(3 * time.Second))
+	if x.Handshake() == nil || len(x.ConnectionState().PeerCertificates) > 0 {
+		t.Error("showed its certificate to a stranger")
+	}
+	raw.Close()
+}
+
+// Knowing a device's certificate is not enough to speak for it, or to it.
+func TestImpostorGetsNothing(t *testing.T) {
+	t.Parallel()
+	a, b := boot(t, t.TempDir(), "A", 48931, 48932), boot(t, t.TempDir(), "B", 48932, 48931)
+	paired(t, a, b)
+	c := boot(t, t.TempDir(), "Mum", 48933)
+	a.Engine.mu.Lock()
+	a.book.Friends[c.fp] = Friend{Name: "Mum", OS: "mac", Cert: c.cert.Certificate[0], Ask: true}
+	a.Engine.mu.Unlock()
+	fake := Peer{ID: c.fp, Name: "Mum", Addr: "127.0.0.1", Port: b.port2(), seen: time.Now()}
+	if _, err := a.connect(fake, "sync"); err == nil || err.Error() != "unapproved here" {
+		t.Error("called a device that nobody approved:", err)
+	}
+	a.Engine.mu.Lock()
+	a.book.Friends[c.fp] = Friend{Name: "Mum", OS: "mac", Cert: c.cert.Certificate[0]} // approved, but B answers in its place
+	a.Engine.mu.Unlock()
+	if _, err := a.connect(fake, "sync"); err == nil || !strings.Contains(err.Error(), "secure connection") {
+		t.Error(err)
+	}
+	// Each pair has a key of its own, the same on both sides.
+	if a.keyWith(b) != b.keyWith(a) || a.keyWith(b) == a.keyWith(c) || len(a.keyWith(b)) != 64 {
+		t.Error("keys")
+	}
+}
+
+func (b *box) port2() int { b.Engine.mu.Lock(); defer b.Engine.mu.Unlock(); return b.Engine.port }

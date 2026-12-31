@@ -21,7 +21,14 @@ mac() {
   local arch=darwin/universal; [ -z "$FAST" ] || arch="darwin/$(go env GOARCH)"
   wails_ build -clean -trimpath -platform "$arch"
   local app="$ROOT/desktop/build/bin/Wifihole.app"
+  # Apple offers the Secure Enclave without the Keychain only to Swift, so this small helper goes inside the app.
+  local h="$app/Contents/MacOS/wifihole-enclave" t; t="$(mktemp -d)"
+  for a in arm64 x86_64; do xcrun swiftc -O -target $a-apple-macos13.0 "$ROOT/desktop/enclave/main.swift" -o "$t/$a"; done
+  lipo -create "$t/arm64" "$t/x86_64" -output "$h"
+  codesign --force --sign - "$h"
   codesign --force --deep --sign - "$app"
+  if [ "$(echo works | "$h" seal "$t/k" 2>/dev/null | "$h" open "$t/k" 2>/dev/null)" = works ]; then say "Secure Enclave: works"; else say "Secure Enclave: not available on this Mac"; fi
+  rm -rf "$t"
   ditto -c -k --keepParent "$app" "$OUT/Wifihole-mac.zip"
   if [ -z "$NO_INSTALL" ]; then
     # On its own the build can't ask an app to quit (macOS wants a click for that), so it stops it. A transfer continues later.

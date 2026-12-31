@@ -250,10 +250,8 @@ func (e *Engine) send(id, peerID string, find func() ([]Item, error)) (string, e
 	e.mu.Lock()
 	p := e.peers[peerID]
 	name := "that device"
-	if e.circle != nil {
-		if m, ok := e.circle.Members[peerID]; ok {
-			name = m.Name
-		}
+	if f, ok := e.book.Friends[peerID]; ok {
+		name = f.Name
 	}
 	e.mu.Unlock()
 	if p == nil {
@@ -330,6 +328,7 @@ func (e *Engine) runSend(l *live, p Peer, items []Item, files []fileInfo) {
 		time.Sleep(500 * time.Millisecond)
 		go e.shout("hello", false) // ask now, instead of waiting for its next announcement
 		for {
+			e.hurry(quickTime)
 			if e.stopping(l) {
 				return
 			}

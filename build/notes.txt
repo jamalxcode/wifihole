@@ -1,2 +1,2 @@
-Safer: you approve every new device, an optional fingerprint lock on the phone, and better protected keys.
-أكثر أمانًا: توافق بنفسك على كل جهاز جديد، وقفل اختياري ببصمة الإصبع على الهاتف، وحماية أفضل للمفاتيح.
+A separate key for each pair of devices, tied to their hardware. Pair your devices once more afterwards. On Android: uninstall the old app first, then install this one from the README.
+مفتاح منفصل لكل جهازين ومرتبط بعتادهما. أعد إقران أجهزتك مرة واحدة بعد التحديث. على أندرويد: أزل التطبيق القديم أولًا ثم ثبّت هذا من صفحة README.

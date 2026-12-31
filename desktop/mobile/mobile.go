@@ -73,6 +73,7 @@ func (w *Wifihole) PairStart()              { w.e.PairStart() }
 func (w *Wifihole) PairStop()               { w.e.PairStop() }
 func (w *Wifihole) PairPick(id string)      { w.e.PairPick(id) }
 func (w *Wifihole) PairConfirm(yes bool)    { w.e.PairConfirm(yes) }
+func (w *Wifihole) Renewed() bool           { return w.e.Renewed() }
 func (w *Wifihole) Approve(id string) error { return w.e.Approve(id) }
 func (w *Wifihole) Remove(id string) error  { return w.e.Remove(id) }
 func (w *Wifihole) ForgetAll() error        { return w.e.Leave() }

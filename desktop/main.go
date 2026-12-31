@@ -39,6 +39,9 @@ type App struct {
 
 	news     *update.News // what CheckUpdate found
 	renewing bool
+
+	locked bool
+	asking sync.Mutex
 }
 
 func main() {
@@ -130,14 +133,17 @@ func (a *App) start(ctx context.Context) {
 	if err == nil {
 		go onlyHere(dir)
 		a.eng, err = core.New(dir, core.Events{
-			Devices:  func(d []core.Device) { runtime.EventsEmit(ctx, "devices", d) },
+			Devices:  func(d []core.Device) { a.emit("devices", d) },
 			Notice:   func(s string) { runtime.EventsEmit(ctx, "notice", s) },
-			Pair:     func(p core.PairState) { runtime.EventsEmit(ctx, "pair", p) },
+			Pair:     func(p core.PairState) { a.emit("pair", p) },
 			Transfer: a.transfer,
 		})
 	}
 	_ = os.RemoveAll(pasteDir())
 	if err == nil {
+		a.mu.Lock()
+		a.locked = a.eng.Settings().Lock
+		a.mu.Unlock()
 		a.eng.SetKind(deviceKind())
 		err = a.eng.Start()
 	}
@@ -225,9 +231,16 @@ func (a *App) transfer(t core.Transfer) {
 	}
 	a.mu.Unlock()
 	stayAwake(moving)
-	runtime.EventsEmit(a.ctx, "transfer", t)
+	a.emit("transfer", t)
 	if t.Dir == "in" && t.State == "done" {
 		attention()
+	}
+}
+
+// emit tells the window, unless it is locked. After unlocking, it asks for everything again.
+func (a *App) emit(what string, v any) {
+	if !a.shut() {
+		runtime.EventsEmit(a.ctx, what, v)
 	}
 }
 
@@ -257,6 +270,9 @@ type State struct {
 	Quiet    bool            `json:"quiet"`
 	Learned  bool            `json:"learned"`
 	Version  string          `json:"version"`
+	Lock     bool            `json:"lock"`
+	Locked   bool            `json:"locked"`
+	Renewed  bool            `json:"renewed"`
 	Notice   string          `json:"notice"`
 	Staged   []string        `json:"staged"`
 	Jobs     []core.Transfer `json:"jobs"`
@@ -268,6 +284,11 @@ func (a *App) State() State {
 		return s
 	}
 	c := a.eng.Settings()
+	s.Lock, s.Locked, s.Renewed = c.Lock, a.shut(), a.eng.Renewed()
+	if s.Locked { // not even names
+		s.Quiet = c.Quiet
+		return s
+	}
 	s.Devices, s.Name, s.Folder, s.Menu, s.Login = a.eng.Devices(), c.Name, c.Folder, !c.NoMenu, loginGet()
 	s.Chosen, s.Quiet, s.Learned = c.Lang, c.Quiet, c.Learned
 	a.mu.Lock()
@@ -298,6 +319,9 @@ func (a *App) ready() error {
 	if a.eng == nil || a.fatal != "" {
 		return errors.New("Wifihole couldn't start: " + a.fatal)
 	}
+	if a.shut() {
+		return errLocked
+	}
 	return nil
 }
 
@@ -325,7 +349,7 @@ func (a *App) Retry(id string) error {
 }
 
 func (a *App) PairStart() {
-	if a.eng != nil {
+	if a.ready() == nil {
 		a.eng.PairStart()
 	}
 }
@@ -337,13 +361,13 @@ func (a *App) PairStop() {
 }
 
 func (a *App) PairPick(id string) {
-	if a.eng != nil {
+	if a.ready() == nil {
 		a.eng.PairPick(id)
 	}
 }
 
 func (a *App) PairConfirm(yes bool) {
-	if a.eng != nil {
+	if a.ready() == nil {
 		a.eng.PairConfirm(yes)
 	}
 }
@@ -369,7 +393,12 @@ func (a *App) ForgetAll() error {
 	return a.eng.Leave()
 }
 
-func (a *App) SetLogin(on bool) error { return loginSet(on) }
+func (a *App) SetLogin(on bool) error {
+	if a.shut() {
+		return errLocked
+	}
+	return loginSet(on)
+}
 
 func (a *App) SetMenu(on bool) error {
 	if err := a.ready(); err != nil {
@@ -382,7 +411,7 @@ func (a *App) SetMenu(on bool) error {
 }
 
 func (a *App) Cancel(id string) {
-	if a.eng != nil {
+	if a.ready() == nil {
 		a.eng.Cancel(id)
 	}
 }
@@ -414,7 +443,7 @@ func (a *App) ChangeFolder() error {
 // Show opens the folder with the received files selected. It takes a transfer's id, not a
 // path, so nothing in the window can ask it to open anything else.
 func (a *App) Show(id string) {
-	if a.eng == nil {
+	if a.ready() != nil {
 		return
 	}
 	a.mu.Lock()

@@ -20,9 +20,13 @@ final class Keys implements Vault {
         SecretKey k = (SecretKey) s.getKey(NAME, null);
         if (k != null) return k;
         KeyGenerator g = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, STORE);
-        g.init(new KeyGenParameterSpec.Builder(NAME, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).build());
-        return g.generateKey();
+        // a separate security chip if the phone has one, or else the secure part of its processor
+        for (boolean chip : new boolean[]{true, false}) try {
+            g.init(new KeyGenParameterSpec.Builder(NAME, KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).setKeySize(256).setIsStrongBoxBacked(chip).build());
+            return g.generateKey();
+        } catch (java.security.ProviderException e) { if (!chip) throw e; }
+        throw new IllegalStateException();
     }
 
     @Override public byte[] seal(byte[] b) throws Exception {

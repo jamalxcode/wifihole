@@ -17,6 +17,7 @@ import (
 
 // The same files sent twice at once must not make the two transfers fight over one place.
 func TestSameFilesTwiceAtOnce(t *testing.T) {
+	t.Parallel()
 	d := []string{t.TempDir(), t.TempDir()}
 	a, b := boot(t, d[0], "A", 49001, 49002), boot(t, d[1], "B", 49002, 49001)
 	paired(t, a, b)
@@ -47,6 +48,7 @@ func TestSameFilesTwiceAtOnce(t *testing.T) {
 
 // If the connection dies just before the final "done" arrives, nothing may be sent again.
 func TestLostGoodbye(t *testing.T) {
+	t.Parallel()
 	d := []string{t.TempDir(), t.TempDir()}
 	a, b := boot(t, d[0], "A", 49011, 49012), boot(t, d[1], "B", 49012, 49011)
 	paired(t, a, b)
@@ -74,6 +76,7 @@ func TestLostGoodbye(t *testing.T) {
 
 // Every connection dies somewhere between 5 and 40 MB. The files must still arrive whole.
 func TestTerribleWifi(t *testing.T) {
+	t.Parallel()
 	d := []string{t.TempDir(), t.TempDir()}
 	a, b := boot(t, d[0], "A", 49021, 49022), boot(t, d[1], "B", 49022, 49021)
 	paired(t, a, b)
@@ -116,6 +119,7 @@ func TestTerribleWifi(t *testing.T) {
 }
 
 func TestManyAtOnceBothWays(t *testing.T) {
+	t.Parallel()
 	d := []string{t.TempDir(), t.TempDir()}
 	a, b := boot(t, d[0], "A", 49031, 49032), boot(t, d[1], "B", 49032, 49031)
 	paired(t, a, b)
@@ -140,6 +144,7 @@ func TestManyAtOnceBothWays(t *testing.T) {
 
 // Removing the only other device, by choice or by mistake, must not make pairing it again hard.
 func TestPairAgainAfterRemoving(t *testing.T) {
+	t.Parallel()
 	a, b := boot(t, t.TempDir(), "A", 49041, 49042), boot(t, t.TempDir(), "B", 49042, 49041)
 	paired(t, a, b)
 	a.Remove(b.id())
@@ -151,13 +156,14 @@ func TestPairAgainAfterRemoving(t *testing.T) {
 }
 
 func TestWrongClock(t *testing.T) {
+	t.Parallel()
 	a, b := boot(t, t.TempDir(), "A", 49051, 49052), boot(t, t.TempDir(), "B", 49052, 49051)
 	paired(t, a, b)
 	b.Close()
 	until(t, "gone", func() bool { return !a.online(b) })
-	from := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 49052}
+	from := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)}
 	say := func(at time.Time, ip net.IP) {
-		a.hear(beacon{"hello", b.fp, "B", "mac", 49052, at.UnixMilli(), "x", ""}, a.circleCopy().Key, &net.UDPAddr{IP: ip, Port: from.Port})
+		a.hear(beacon{"hello", "B", "mac", "", 49052, 49052, at.UnixMilli(), "x"}, b.fp, ip)
 	}
 	for i := 0; i < 8; i++ { // three hours slow, but it is there
 		say(time.Now().Add(-3*time.Hour), from.IP)
@@ -175,44 +181,40 @@ func TestWrongClock(t *testing.T) {
 	}
 }
 
-// Losing the identity file must not lose the pairing.
-func TestLostIdentity(t *testing.T) {
-	d := t.TempDir()
-	a, b := boot(t, d, "A", 49061, 49062), boot(t, t.TempDir(), "B", 49062, 49061)
-	paired(t, a, b)
-	a.Close()
-	os.WriteFile(filepath.Join(d, "conf", "identity.pem"), nil, 0o600)
-	a2 := boot(t, d, "A", 49061, 49062)
-	until(t, "works again", func() bool { return a2.online(b) && b.online(a2) })
-}
-
 // A stranger holding connections open must not keep my own devices out, and nonsense on any
 // input must be harmless.
 func TestNonsense(t *testing.T) {
+	t.Parallel()
 	d := t.TempDir()
 	a, b := boot(t, t.TempDir(), "A", 49071, 49072), boot(t, d, "B", 49072, 49071)
 	paired(t, a, b)
-	key := b.circleCopy().Key
+	key := b.keyWith(a)
 	u, _ := net.Dial("udp4", "127.0.0.1:49072")
+	v, _ := net.Dial("udp4", fmt.Sprintf("127.0.0.1:%d", earPort(key, b.fp, today())))
+	tcp := []string{fmt.Sprintf("127.0.0.1:%d", b.port2()), ""}
 	b.PairStart()
+	b.Engine.mu.Lock()
+	tcp[1] = strings.Replace(b.pair.tcp.Addr().String(), "[::]", "127.0.0.1", 1)
+	b.Engine.mu.Unlock()
 	var wg sync.WaitGroup
 	for i := 0; i < 400; i++ {
 		junk := random(rand.IntN(900) + 1)
 		switch i % 5 {
 		case 0:
 			u.Write(junk)
+			v.Write(junk)
 		case 1:
-			u.Write(append([]byte(`{"wifihole":2,"pair":`), junk...))
+			u.Write(append([]byte(`{"wifihole":3,"pair":`), junk...))
 		case 2:
-			u.Write(seal(key, junk))
+			v.Write(seal(key, a.fp, junk))
 		case 3:
 			x, _ := json.Marshal(map[string]any{"t": "hello", "fp": strings.Repeat("z", i), "port": i * 1000, "time": i, "name": string(junk)})
-			u.Write(seal(key, x))
+			v.Write(seal(key, a.fp, x))
 		case 4:
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				c, err := net.Dial("tcp4", "127.0.0.1:49072")
+				c, err := net.Dial("tcp4", strings.Replace(tcp[i/5%2], "0.0.0.0", "127.0.0.1", 1))
 				if err == nil {
 					c.SetDeadline(time.Now().Add(time.Second))
 					c.Read(make([]byte, 16))
@@ -239,11 +241,14 @@ func FuzzMessage(f *testing.F) {
 	f.Add(b)
 	f.Fuzz(func(t *testing.T, b []byte) {
 		m, err := readMsg(bytes.NewReader(b), 4096)
-		if err == nil && m.State != nil {
-			c := &Circle{Key: strings.Repeat("0", 64), Members: map[string]Member{}}
-			if m.State.valid() {
-				c.merge(m.State, "")
-				c.digest()
+		if err == nil && m.News != nil {
+			c := &Book{Friends: map[string]Friend{}}
+			c.learn(m.News, "x", "y")
+			m.News.digest()
+			for _, f := range c.Friends {
+				if f.sure() {
+					t.Fatal("let somebody in")
+				}
 			}
 		}
 		for _, x := range m.Files {
@@ -259,27 +264,19 @@ func FuzzMessage(f *testing.F) {
 // Record every byte between two devices, from pairing to the last file, and look for anything
 // readable: names, file names, contents, keys.
 func TestNothingReadableOnTheWire(t *testing.T) {
+	t.Parallel()
 	d := []string{t.TempDir(), t.TempDir()}
-	spy, _ := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 49089})
-	defer spy.Close()
-	a, b := boot(t, d[0], "SecretLaptop", 49081, 49082, 49089), boot(t, d[1], "SecretPhone", 49082, 49081, 49089)
+	a, b := boot(t, d[0], "SecretLaptop", 49081, 49082), boot(t, d[1], "SecretPhone", 49082, 49081)
 	var mu sync.Mutex
 	var wire bytes.Buffer
 	a.Engine.mu.Lock()
 	a.TestTap(writer(func(p []byte) { mu.Lock(); wire.Write(p); mu.Unlock() }))
 	a.Engine.mu.Unlock()
-	go func() {
-		p := make([]byte, 4096)
-		for {
-			n, err := spy.Read(p)
-			if err != nil {
-				return
-			}
-			mu.Lock()
-			wire.Write(p[:n])
-			mu.Unlock()
-		}
-	}()
+	for _, x := range []*box{a, b} {
+		x.Engine.mu.Lock()
+		x.testPost = func(p []byte, _ *net.UDPAddr) { mu.Lock(); wire.Write(p); mu.Unlock() }
+		x.Engine.mu.Unlock()
+	}
 	paired(t, a, b)
 	f := filepath.Join(t.TempDir(), "SecretPlan.txt")
 	os.WriteFile(f, bytes.Repeat([]byte("SecretContents "), 1<<16), 0o600)
@@ -292,7 +289,7 @@ func TestNothingReadableOnTheWire(t *testing.T) {
 	if wire.Len() < 900000 {
 		t.Fatal("recorded too little:", wire.Len())
 	}
-	for _, s := range []string{"Secret", a.circleCopy().Key, a.id(), b.id()} {
+	for _, s := range []string{"Secret", a.keyWith(b), a.id(), b.id()} {
 		if bytes.Contains(wire.Bytes(), []byte(s)) {
 			t.Errorf("%.12q can be read on the network", s)
 		}
@@ -305,6 +302,7 @@ func (w writer) Write(p []byte) (int, error) { w(p); return len(p), nil }
 
 // After everything is done, the only things on disk are the received files and the pairing.
 func TestKeepsNoRecords(t *testing.T) {
+	t.Parallel()
 	d := []string{t.TempDir(), t.TempDir()}
 	a, b := boot(t, d[0], "A", 49091, 49092), boot(t, d[1], "B", 49092, 49091)
 	paired(t, a, b)
@@ -312,7 +310,7 @@ func TestKeepsNoRecords(t *testing.T) {
 	a.Send(b.id(), []string{f})
 	until(t, "sent", func() bool { return a.last().State == "done" && b.last().State == "done" })
 	time.Sleep(300 * time.Millisecond)
-	want := map[string]bool{"conf/identity.pem": true, "conf/devices.json": true, "conf/settings.json": true, "in/Private name.bin": true}
+	want := map[string]bool{"conf/me.pem": true, "conf/book.json": true, "conf/settings.json": true, "in/Private name.bin": true}
 	for _, r := range d {
 		filepath.Walk(r, func(p string, i os.FileInfo, _ error) error {
 			rel, _ := filepath.Rel(r, p)
@@ -328,4 +326,19 @@ func TestKeepsNoRecords(t *testing.T) {
 			return nil
 		})
 	}
+}
+
+// Losing the private key means being a new device, which must be able to pair again.
+func TestLostIdentity(t *testing.T) {
+	t.Parallel()
+	d := t.TempDir()
+	a, b := boot(t, d, "A", 49061, 49062), boot(t, t.TempDir(), "B", 49062, 49061)
+	paired(t, a, b)
+	a.Close()
+	os.Remove(filepath.Join(d, "conf", identityFile))
+	a2 := boot(t, d, "A", 49061, 49062)
+	if len(a2.Devices()) != 0 {
+		t.Error("lists devices that don't know it")
+	}
+	paired(t, a2, b)
 }

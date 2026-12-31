@@ -1,11 +1,12 @@
 package main
 
 /*
-#cgo LDFLAGS: -framework Cocoa
+#cgo LDFLAGS: -framework Cocoa -framework LocalAuthentication
 void wifiholeServices(void);
 void wifiholeAttention(void);
 void wifiholeStayAwake(int on);
 void wifiholeChime(void);
+int wifiholeProve(const char *why);
 char *wifiholeCopiedFiles(void);
 void *wifiholeCopiedPicture(int *n);
 #include <stdlib.h>
@@ -101,6 +102,13 @@ func systemLang() string {
 func onlyHere(dir string) {
 	_ = os.MkdirAll(dir, 0o700)
 	_ = exec.Command("/usr/bin/tmutil", "addexclusion", dir).Run()
+}
+
+// prove asks for Touch ID, or for the login password on a Mac without it.
+func prove(why string) proof {
+	s := C.CString(why)
+	defer C.free(unsafe.Pointer(s))
+	return proof(C.wifiholeProve(s))
 }
 
 func system() string { return "darwin" }
